@@ -10,9 +10,12 @@ import {
   type ProvidersResponse,
 } from "../lib/api";
 
-type ApiProvider = "anthropic" | "openai" | "custom";
+type ApiProvider = "anthropic" | "openai" | "custom" | "glm";
 
-const API_PROVIDERS: ApiProvider[] = ["anthropic", "openai", "custom"];
+const API_PROVIDERS: ApiProvider[] = ["anthropic", "glm", "openai", "custom"];
+
+// GLM is OpenAI-compatible; mainland endpoint by default, z.ai for international.
+const GLM_BASE_URL = "https://open.bigmodel.cn/api/paas/v4";
 
 export default function SettingsPanel({ onChanged }: { onChanged: () => void }) {
   const [providers, setProviders] = useState<ProvidersResponse | null>(null);
@@ -93,7 +96,12 @@ export default function SettingsPanel({ onChanged }: { onChanged: () => void }) 
       await connectApiKey({
         provider: apiProvider,
         model: apiModel.trim(),
-        base_url: apiProvider === "custom" ? apiBaseUrl.trim() || undefined : undefined,
+        base_url:
+          apiProvider === "custom"
+            ? apiBaseUrl.trim() || undefined
+            : apiProvider === "glm"
+              ? apiBaseUrl.trim() || GLM_BASE_URL
+              : undefined,
         api_key: apiKey,
       });
       setApiKey("");
@@ -143,10 +151,14 @@ export default function SettingsPanel({ onChanged }: { onChanged: () => void }) 
           value={apiModel}
           onChange={(e) => setApiModel(e.target.value)}
         />
-        {apiProvider === "custom" && (
+        {(apiProvider === "custom" || apiProvider === "glm") && (
           <input
             className="field"
-            placeholder="base_url (OpenAI-compatible)"
+            placeholder={
+              apiProvider === "glm"
+                ? "base_url (default: open.bigmodel.cn · z.ai: api.z.ai/api/paas/v4)"
+                : "base_url (OpenAI-compatible)"
+            }
             value={apiBaseUrl}
             onChange={(e) => setApiBaseUrl(e.target.value)}
           />

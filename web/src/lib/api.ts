@@ -29,7 +29,7 @@ export type ProvidersResponse = {
 };
 
 export type ApiKeyPayload = {
-  provider: "anthropic" | "openai" | "custom";
+  provider: "anthropic" | "openai" | "custom" | "glm";
   model: string;
   base_url?: string;
   api_key: string;

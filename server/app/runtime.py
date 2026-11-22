@@ -23,7 +23,7 @@ def build_connector(provider_cfg: dict, secret: str | None = None):
         if not secret:
             raise ValueError("No oauth tokens stored")
         return AnthropicConnector(auth_token=secret, model=model)
-    if ptype in ("openai", "custom", "local"):
+    if ptype in ("openai", "custom", "local", "glm"):
         return OpenAICompatConnector(
             base_url=provider_cfg.get("base_url"), api_key=secret, model=model
         )

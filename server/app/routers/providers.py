@@ -59,7 +59,7 @@ def list_providers() -> dict:
 
 
 class ApiKeyIn(BaseModel):
-    provider: str  # anthropic | openai | custom
+    provider: str  # anthropic | openai | custom | glm
     model: str
     base_url: str | None = None
     api_key: str
@@ -88,8 +88,12 @@ def connect_api_key(body: ApiKeyIn) -> dict:
     if body.provider == "anthropic":
         model, base_url = body.model, None
         validator = lambda: _validate_anthropic(model, body.api_key)
-    elif body.provider in ("openai", "custom"):
-        model, base_url = body.model, body.base_url
+    elif body.provider in ("openai", "custom", "glm"):
+        # GLM (Zhipu / z.ai) is OpenAI-compatible; mainland endpoint by default.
+        model = body.model
+        base_url = body.base_url or (
+            "https://open.bigmodel.cn/api/paas/v4" if body.provider == "glm" else None
+        )
         validator = lambda: _validate_openai(model, base_url, body.api_key)
     else:
         raise HTTPException(400, f"Unknown provider: {body.provider}")
