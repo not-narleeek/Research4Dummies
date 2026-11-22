@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from ..reader_state import reader_state
 from ..runtime import AgentRuntime
+from ..tools import default_registry
 from .providers import get_active_connector
 
 router = APIRouter(prefix="/api/agent")

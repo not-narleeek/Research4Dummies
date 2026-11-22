@@ -171,6 +171,7 @@ export default function PdfViewer() {
           const tl = new TextLayer({
             textContentSource: pdfPage.streamTextContent(),
             container: textDiv,
+            viewport,
           });
           await tl.render();
           textDiv.style.width = `${viewport.width}px`;
