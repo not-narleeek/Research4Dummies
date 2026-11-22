@@ -102,7 +102,14 @@ def connect_api_key(body: ApiKeyIn) -> dict:
     except KeychainUnavailable:
         raise
     except Exception as exc:
-        raise HTTPException(400, f"Provider validation failed: {exc}") from exc
+        msg = f"Provider validation failed: {exc}"
+        if body.provider == "glm" and "500" in str(exc):
+            msg += (
+                " — GLM often returns 500 for an unknown model id: use the lowercase"
+                " API id (e.g. glm-5.3-flash, glm-4.6), and make sure the endpoint"
+                " region matches your key (bigmodel.cn mainland vs api.z.ai)."
+            )
+        raise HTTPException(400, msg) from exc
     try:
         secrets.set_secret(f"api-key:{body.provider}", body.api_key)
     except KeychainUnavailable as exc:
