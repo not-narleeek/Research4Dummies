@@ -105,9 +105,10 @@ def connect_api_key(body: ApiKeyIn) -> dict:
         msg = f"Provider validation failed: {exc}"
         if body.provider == "glm" and "500" in str(exc):
             msg += (
-                " — GLM often returns 500 for an unknown model id: use the lowercase"
-                " API id (e.g. glm-5.3-flash, glm-4.6), and make sure the endpoint"
-                " region matches your key (bigmodel.cn mainland vs api.z.ai)."
+                " — GLM often returns 500 for an unknown model id (use the lowercase"
+                " API id, e.g. glm-5.3-flash) or for a key/endpoint mismatch:"
+                " Coding Plan keys must use .../api/coding/paas/v4, standard keys"
+                " .../api/paas/v4 (bigmodel.cn mainland vs api.z.ai)."
             )
         raise HTTPException(400, msg) from exc
     try:

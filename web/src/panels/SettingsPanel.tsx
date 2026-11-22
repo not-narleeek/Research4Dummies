@@ -156,7 +156,7 @@ export default function SettingsPanel({ onChanged }: { onChanged: () => void }) 
             className="field"
             placeholder={
               apiProvider === "glm"
-                ? "base_url (default: open.bigmodel.cn · z.ai: api.z.ai/api/paas/v4)"
+                ? "base_url (bigmodel.cn · z.ai: /api/paas/v4 · Coding Plan: /api/coding/paas/v4)"
                 : "base_url (OpenAI-compatible)"
             }
             value={apiBaseUrl}
