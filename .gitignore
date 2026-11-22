@@ -1,0 +1,22 @@
+# --- Python / server ---
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# --- Node / web ---
+node_modules/
+dist/
+
+# --- Env & secrets (credentials belong in the OS keychain, invariant #6) ---
+.env
+.env.*
+*.pem
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
