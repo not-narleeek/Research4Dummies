@@ -2,7 +2,7 @@
 
 Local-first PDF research reader where a **user-connected AI agent manages the app**: on first open it writes a per-document `AGENTS.md` memory sidecar, explains complex content and mathematics, generates visualizations of abstract expressions in a companion window beside the paper — and everything you save persists as plain markdown and is restored on every reopen.
 
-**Status:** planning complete, scaffold in place. Development starts at **P0** (skeleton + agent connectors).
+**Status:** **P0 complete** — pdf.js viewer (single/2-up, zoom, text selection), agent connectors (API key / local OpenAI-compatible / Claude subscription OAuth), tool-calling agent loop with streaming, reader-state tool. Next: **P1** (library).
 
 ## Documentation
 

@@ -7,6 +7,8 @@ artifact services are added in their own phases (see PLAN.md).
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .routers import agent, books, providers, reader
+
 app = FastAPI(title="Research4Dummies", version="0.1.0")
 
 app.add_middleware(
@@ -20,3 +22,9 @@ app.add_middleware(
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "app": "research4dummies"}
+
+
+app.include_router(books.router)
+app.include_router(reader.router)
+app.include_router(providers.router)
+app.include_router(agent.router)

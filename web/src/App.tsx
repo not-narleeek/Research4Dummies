@@ -1,28 +1,52 @@
 import { useEffect, useState } from "react";
+import PdfViewer from "./viewer/PdfViewer";
+import SettingsPanel from "./panels/SettingsPanel";
+import AgentPanel from "./panels/AgentPanel";
+import { fetchProviders, type ProvidersResponse } from "./lib/api";
 
-type Health = { status: string; app: string };
+type Tab = "agent" | "settings";
 
 export default function App() {
-  const [health, setHealth] = useState<Health | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("agent");
+  const [providers, setProviders] = useState<ProvidersResponse | null>(null);
 
-  useEffect(() => {
-    fetch("/api/health")
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(setHealth)
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-  }, []);
+  const refreshProviders = () => {
+    fetchProviders()
+      .then(setProviders)
+      .catch(() => setProviders({ active: null, providers: [] }));
+  };
+  useEffect(refreshProviders, []);
+
+  const active = providers?.active ?? null;
 
   return (
-    <main style={{ fontFamily: "monospace", padding: "2rem" }}>
-      <h1>Research4Dummies</h1>
-      <p>Scaffold ready — P0 starts here.</p>
-      {health && (
-        <p>
-          API: {health.status} ({health.app})
-        </p>
-      )}
-      {error && <p style={{ color: "crimson" }}>API unreachable: {error}</p>}
-    </main>
+    <div className="app-root">
+      <div className="viewer-fill">
+        <PdfViewer />
+      </div>
+      <aside className="sidebar">
+        <div className="sidebar-tabs">
+          <button
+            className={`sidebar-tab ${tab === "agent" ? "active" : ""}`}
+            onClick={() => setTab("agent")}
+          >
+            AGENT
+          </button>
+          <button
+            className={`sidebar-tab ${tab === "settings" ? "active" : ""}`}
+            onClick={() => setTab("settings")}
+          >
+            SETTINGS
+          </button>
+        </div>
+        <div className="sidebar-body">
+          {tab === "agent" ? (
+            <AgentPanel activeProvider={active} />
+          ) : (
+            <SettingsPanel onChanged={refreshProviders} />
+          )}
+        </div>
+      </aside>
+    </div>
   );
 }
