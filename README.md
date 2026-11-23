@@ -10,6 +10,7 @@ Local-first PDF research reader where a **user-connected AI agent manages the ap
 |------|----------|
 | [`PLAN.md`](PLAN.md) | Product goals G1–G7, architecture, phases P0–P9 with acceptance criteria, risks |
 | [`NOTES.md`](NOTES.md) | Interface reference from the demo walkthrough (layout, cards, keyboard affordances) |
+| [`UX-SPEC.md`](UX-SPEC.md) | Interface takeover spec: paper zoom (Ctrl ±), custom context menu, custom in-paper search |
 | [`AGENTS.md`](AGENTS.md) | Rules for AI coding agents working in this repo |
 
 ## Structure
