@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { agentChat, type AgentEvent } from "../lib/api";
+import { agentChat, resetConversation, type AgentEvent } from "../lib/api";
 
 type Entry =
+  | { kind: "user"; text: string }
   | { kind: "text"; text: string }
   | { kind: "log"; line: string }
   | { kind: "error"; message: string }
@@ -22,6 +23,10 @@ function eventToEntry(event: AgentEvent): Entry {
   }
 }
 
+function errorEntry(e: unknown): Entry {
+  return { kind: "error", message: e instanceof Error ? e.message : String(e) };
+}
+
 export default function AgentPanel({ activeProvider }: { activeProvider: string | null }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [draft, setDraft] = useState("");
@@ -39,26 +44,34 @@ export default function AgentPanel({ activeProvider }: { activeProvider: string 
     if (!message || streaming) return;
     setDraft("");
     setStreaming(true);
-    setEntries((prev) => [...prev, { kind: "text", text: `> ${message}` }]);
+    setEntries((prev) => [...prev, { kind: "user", text: message }]);
     try {
       await agentChat(message, (event) =>
         setEntries((prev) => {
           const entry = eventToEntry(event);
           // Merge consecutive text deltas into one block.
           const last = prev[prev.length - 1];
-          if (entry.kind === "text" && last?.kind === "text" && !last.text.startsWith("> ")) {
+          if (entry.kind === "text" && last?.kind === "text") {
             return [...prev.slice(0, -1), { kind: "text", text: last.text + entry.text }];
           }
           return [...prev, entry];
         }),
       );
     } catch (e) {
-      setEntries((prev) => [
-        ...prev,
-        { kind: "error", message: e instanceof Error ? e.message : String(e) },
-      ]);
+      setEntries((prev) => [...prev, errorEntry(e)]);
     } finally {
       setStreaming(false);
+    }
+  };
+
+  // The server keeps the conversation; it has to forget it too, or the next
+  // message would be answered with context the log no longer shows.
+  const newConversation = async () => {
+    try {
+      await resetConversation();
+      setEntries([]);
+    } catch (e) {
+      setEntries((prev) => [...prev, errorEntry(e)]);
     }
   };
 
@@ -70,6 +83,12 @@ export default function AgentPanel({ activeProvider }: { activeProvider: string 
     <div className="panel-agent">
       <div className="agent-log" ref={logRef}>
         {entries.map((entry, i) => {
+          if (entry.kind === "user")
+            return (
+              <p key={i} className="agent-text agent-user">
+                {entry.text}
+              </p>
+            );
           if (entry.kind === "text")
             return (
               <p key={i} className="agent-text">
@@ -105,6 +124,15 @@ export default function AgentPanel({ activeProvider }: { activeProvider: string 
           }
         }}
       />
+      <div className="agent-bar">
+        <button
+          className="btn"
+          onClick={newConversation}
+          disabled={streaming}
+        >
+          New conversation
+        </button>
+      </div>
     </div>
   );
 }

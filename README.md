@@ -2,7 +2,7 @@
 
 Local-first PDF research reader where a **user-connected AI agent manages the app**: on first open it writes a per-document `AGENTS.md` memory sidecar, explains complex content and mathematics, generates visualizations of abstract expressions in a companion window beside the paper — and everything you save persists as plain markdown and is restored on every reopen.
 
-**Status:** **P0 complete** — pdf.js viewer (single/2-up, zoom, text selection), agent connectors (API key / local OpenAI-compatible / Claude subscription OAuth), tool-calling agent loop with streaming, reader-state tool. Next: **P1** (library).
+**Status:** **P0 + P1 complete** — library (folder import, covers, progress and resume), pdf.js viewer (single/2-up, zoom, text selection), agent connectors (API key / local OpenAI-compatible / Claude subscription OAuth), tool-calling agent loop with streaming and a per-session conversation memory, reader-state tool. Next: **P2** (selection & capture).
 
 ## Documentation
 
@@ -17,8 +17,8 @@ Local-first PDF research reader where a **user-connected AI agent manages the ap
 ## Structure
 
 ```
-web/      React + TypeScript + Vite (PDF viewer lands in P0)
-server/   FastAPI (library, ingestion, AgentRuntime, artifacts) on :8110
+web/      React + TypeScript + Vite: library view, pdf.js viewer, AGENT and SETTINGS panels
+server/   FastAPI on :8110: library (SQLite + PyMuPDF covers), AgentRuntime + provider connectors (ingestion and artifacts arrive in later phases)
 ```
 
 ## Quickstart
@@ -35,7 +35,7 @@ cd web && npm install
 npm run dev
 ```
 
-Check: `curl localhost:8110/api/health` → `{"status":"ok",...}`, and the web app at http://localhost:5173 shows the API status.
+Check: `curl localhost:8110/api/health` → `{"status":"ok",...}`, then open http://localhost:5173. On first use the library is empty: **Import folder…** registers the PDFs in a folder (files stay where they are). To use AGENT, connect a model in SETTINGS (API key, local OpenAI-compatible endpoint, or Claude subscription).
 
 ## License
 

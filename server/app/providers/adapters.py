@@ -52,11 +52,11 @@ def to_openai_messages(system: str | None, messages: list[dict]) -> list[dict]:
             else:
                 out.append({"role": "user", "content": parts})
         else:
-            content = []
+            texts = []
             tool_calls = []
             for b in m["content"]:
                 if b["type"] == "text":
-                    content.append({"type": "text", "text": b["text"]})
+                    texts.append(b["text"])
                 elif b["type"] == "tool_use":
                     tool_calls.append(
                         {
@@ -68,7 +68,8 @@ def to_openai_messages(system: str | None, messages: list[dict]) -> list[dict]:
                             },
                         }
                     )
-            msg: dict[str, Any] = {"role": "assistant", "content": content or None}
+            # Chat Completions takes assistant text as a plain string, never as content parts
+            msg: dict[str, Any] = {"role": "assistant", "content": "\n".join(texts) or None}
             if tool_calls:
                 msg["tool_calls"] = tool_calls
             out.append(msg)

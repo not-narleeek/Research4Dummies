@@ -13,11 +13,15 @@ Before any non-trivial work, read:
 
 ## Current state
 
-Planning phase — no code yet. Work starts at P0 (skeleton + agent connectors). Do not skip phases or pull later-phase features (P5 artifacts, P7 research graph) into earlier work.
+P0 and P1 are done. The FastAPI server (`server/app`) has the library (`library.py`: SQLite book list and reading progress; `pdfs.py`: PyMuPDF metadata and covers; files are referenced in place), the three connector types (`api_key`, `local`, `oauth-claude`), the tool-calling `AgentRuntime` behind the `/api/agent/chat` SSE endpoint, and one in-memory conversation per server run; the React client (`web/src`) has the library view, the pdf.js viewer (resume + progress) and the AGENT and SETTINGS panels. Tests run against synthetic PDFs, fake providers and a fake keychain only — no real provider is exercised by tests.
 
-## Stack decision (resolve at P0)
+Next: **P2** (selection & capture). Do not skip phases or pull later-phase features (P5 artifacts, P7 research graph) into earlier work.
 
-Not yet chosen. Default unless the user says otherwise: **FastAPI (Python) server + React/TypeScript web app**. Rationale: PyMuPDF, arXiv/LaTeX fetching, and future OCR tooling are Python-native. Dev server on port `:8110` (matches the demo). Monorepo layout: `web/` + `server/`.
+`server/app/assets/demo.pdf` is no longer served by the app. It is the 623-page anthology *The Essential Turing* (Copeland, ed., OUP 2006), not the 37-page 1952 paper that `PLAN.md` and `NOTES.md` name as demo and benchmark document; that paper is chapter 15 of the anthology (book p. 519). The anthology is copyrighted: do not publish the repo with it, and do not benchmark P3 against it.
+
+## Stack (decided at P0)
+
+**FastAPI (Python) server + React/TypeScript web app.** Rationale: PyMuPDF, arXiv/LaTeX fetching, and future OCR tooling are Python-native. API server on `:8110` (matches the demo); the Vite dev server on `:5173` proxies `/api` to it. Monorepo layout: `web/` + `server/`. Server-side PDF handling is PyMuPDF, which is AGPL-3.0 — settle that before publishing the app; app state is SQLite through the stdlib `sqlite3`.
 
 ## Hard invariants
 

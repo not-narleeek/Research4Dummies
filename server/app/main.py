@@ -1,13 +1,13 @@
 """Research4Dummies local server.
 
-P0 skeleton: health endpoint only. AgentRuntime, library, ingestion and
-artifact services are added in their own phases (see PLAN.md).
+P0/P1: health, the library and its files, reader state, provider management and the
+agent chat SSE endpoint. Ingestion and artifact services arrive in later phases (see PLAN.md).
 """
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .routers import agent, books, providers, reader
+from .routers import agent, books, fs, providers, reader
 
 app = FastAPI(title="Research4Dummies", version="0.1.0")
 
@@ -28,3 +28,4 @@ app.include_router(books.router)
 app.include_router(reader.router)
 app.include_router(providers.router)
 app.include_router(agent.router)
+app.include_router(fs.router)

@@ -1,21 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { TextLayer } from "pdfjs-dist";
 // Vite ?url import so the worker bundles and resolves at runtime.
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { fetchCurrentBook, pushReaderState, type Book, type ReaderState } from "../lib/api";
+import { pushReaderState, setProgress, type Book } from "../lib/api";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 type Mode = "single" | "double";
 const ZOOM_STEP = 1.2;
 const PAGE_PAD = 16; // padding around pages inside the scroll area
+const PROGRESS_DELAY = 300; // ms of quiet after a page change before saving where the reader is
 
-export default function PdfViewer() {
-  const [book, setBook] = useState<Book | null>(null);
+const clampPage = (page: number, pageCount: number) =>
+  Math.max(1, Math.min(page, Math.max(pageCount, 1)));
+
+type Props = {
+  book: Book;
+  onLibrary: () => void;
+  onOpenFile: () => void;
+};
+
+export default function PdfViewer({ book, onLibrary, onOpenFile }: Props) {
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(() => clampPage(book.last_page ?? 1, book.page_count));
   const [mode, setMode] = useState<Mode>("single");
   const [zoom, setZoom] = useState(1.0); // relative to fit-width
   const [containerWidth, setContainerWidth] = useState(0);
@@ -26,7 +35,8 @@ export default function PdfViewer() {
   const stageRef = useRef<HTMLDivElement>(null);
   const renderTasksRef = useRef<pdfjs.RenderTask[]>([]);
 
-  const pageCount = book?.page_count ?? 0;
+  const pageCount = book.page_count;
+  const pageStep = mode === "double" ? 2 : 1;
 
   // Track container width for fit-width scaling.
   // Re-runs when loading/error resolve: the scroll container only exists in
@@ -40,25 +50,29 @@ export default function PdfViewer() {
     return () => ro.disconnect();
   }, [loading, error]);
 
-  // Load the document once.
+  // Load the document once. The app remounts the viewer per book (key={book.id}),
+  // so a book that is opened again starts from its saved page.
   useEffect(() => {
     let cancelled = false;
     let loaded: PDFDocumentProxy | null = null;
     (async () => {
       try {
-        const b = await fetchCurrentBook();
-        if (cancelled) return;
-        setBook(b);
-        const d = await pdfjs.getDocument(b.file_url).promise;
+        const d = await pdfjs.getDocument(book.file_url).promise;
         if (cancelled) {
           void d.destroy();
           return;
         }
         loaded = d;
         setDoc(d);
-        setPage(1);
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+        if (cancelled) return;
+        setError(
+          book.missing
+            ? "The file for this book has moved or been deleted."
+            : e instanceof Error
+              ? e.message
+              : String(e),
+        );
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -67,53 +81,46 @@ export default function PdfViewer() {
       cancelled = true;
       void loaded?.destroy();
     };
-  }, []);
+  }, [book.file_url, book.missing]);
+
+  // Save where the reader is, so the book reopens on this page.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void setProgress(book.id, page).catch(() => undefined);
+    }, PROGRESS_DELAY);
+    return () => clearTimeout(t);
+  }, [book.id, page]);
 
   // Debounced reader-state reporting per contract.
   useEffect(() => {
-    if (!book) return;
     const t = setTimeout(() => {
-      const state: ReaderState = {
+      void pushReaderState({
         page,
         page_count: book.page_count,
         zoom,
         mode,
         title: book.title,
-      };
-      void pushReaderState(state).catch(() => undefined);
+      }).catch(() => undefined);
     }, 150);
     return () => clearTimeout(t);
   }, [book, page, mode, zoom]);
-
-  const clampPage = useCallback(
-    (p: number) => Math.max(1, Math.min(p, Math.max(pageCount, 1))),
-    [pageCount],
-  );
-
-  const navigate = useCallback(
-    (delta: number) => {
-      const step = mode === "double" ? delta * 2 : delta;
-      setPage((p) => clampPage(p + step));
-    },
-    [mode, clampPage],
-  );
 
   // Keyboard arrows; ignore while typing in inputs.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) return;
-      if (e.key === "ArrowLeft") navigate(-1);
-      else if (e.key === "ArrowRight") navigate(1);
+      if (e.key === "ArrowLeft") setPage((p) => clampPage(p - pageStep, pageCount));
+      else if (e.key === "ArrowRight") setPage((p) => clampPage(p + pageStep, pageCount));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate]);
+  }, [pageStep, pageCount]);
 
   // Render the visible page(s) + text layer.
   useEffect(() => {
     const stageEl = stageRef.current;
-    if (!doc || !book || containerWidth <= 0 || !stageEl) return;
+    if (!doc || containerWidth <= 0 || !stageEl) return;
 
     let cancelled = false;
     for (const task of renderTasksRef.current) task.cancel();
@@ -196,29 +203,49 @@ export default function PdfViewer() {
     return (
       <div className="viewer-status viewer-error">
         {error}{" "}
-        <button onClick={() => location.reload()}>Retry</button>
+        <button className="viewer-nav" onClick={onLibrary}>
+          Library
+        </button>
+        <button className="viewer-nav" onClick={() => location.reload()}>
+          Retry
+        </button>
       </div>
     );
-  if (!book || !doc) return null;
+  if (!doc) return null;
 
   const zoomPct = Math.round(zoom * 100);
 
   return (
     <div className="viewer-root">
       <div className="viewer-bar">
-        <span className="viewer-title">{book.title}</span>
+        <button className="viewer-nav" onClick={onLibrary} title="Back to the library">
+          Library
+        </button>
+        <span className="viewer-title" title={book.title}>
+          {book.title}
+          {book.author && <span className="viewer-author"> · {book.author}</span>}
+        </span>
         <span className="viewer-indicator mono">
-          p. {page} of {book.page_count}
+          p. {page} of {pageCount}
         </span>
         <span className="viewer-controls">
-          <button onClick={() => setPage(clampPage(page - (mode === "double" ? 2 : 1)))} title="Previous page">
+          <button
+            onClick={() => setPage(clampPage(page - pageStep, pageCount))}
+            title="Previous page"
+          >
             ←
           </button>
           <span className="mono">{mode}</span>
-          <button onClick={() => setPage(clampPage(page + (mode === "double" ? 2 : 1)))} title="Next page">
+          <button
+            onClick={() => setPage(clampPage(page + pageStep, pageCount))}
+            title="Next page"
+          >
             →
           </button>
-          <button onClick={() => setMode((m) => (m === "single" ? "double" : "single"))} title="Toggle page mode">
+          <button
+            onClick={() => setMode((m) => (m === "single" ? "double" : "single"))}
+            title="Toggle page mode"
+          >
             {mode === "single" ? "2-up" : "1-up"}
           </button>
           <button onClick={() => setZoom((z) => Math.max(0.25, z / ZOOM_STEP))} title="Zoom out">
@@ -232,6 +259,9 @@ export default function PdfViewer() {
             fit
           </button>
         </span>
+        <button className="viewer-nav" onClick={onOpenFile} title="Open another PDF">
+          Open…
+        </button>
       </div>
       <div className="viewer-scroll" ref={scrollRef}>
         <div className="viewer-stage" ref={stageRef} data-mode={mode} />

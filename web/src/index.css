@@ -55,6 +55,7 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #eee;
+  min-width: 0; /* lets a long title shrink and ellipsize inside the bar */
 }
 
 .viewer-indicator {
@@ -65,6 +66,7 @@ body {
 .viewer-controls {
   margin-left: auto;
   display: flex;
+  white-space: nowrap; /* the long title gives way; the controls never wrap */
   align-items: center;
   gap: 6px;
   color: #999;
@@ -102,7 +104,6 @@ body {
   overflow: auto;
   background: #242424;
   display: flex;
-  justify-content: center;
   padding: 16px;
 }
 
@@ -110,6 +111,9 @@ body {
   display: flex;
   gap: 12px;
   align-items: flex-start;
+  /* auto margins centre the stage when it fits, and leave all of it reachable
+     by scrolling when a zoomed page is wider than the viewer */
+  margin: 0 auto;
 }
 
 .viewer-page {
@@ -183,6 +187,17 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+.sidebar-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-pane[hidden] {
+  display: none;
 }
 
 /* ---- Settings ---- */
@@ -260,6 +275,11 @@ body {
   color: #9c9;
 }
 
+.provider-row.failed,
+.provider-fail-detail {
+  color: #a86;
+}
+
 .provider-detail {
   color: #777;
   overflow: hidden;
@@ -315,6 +335,10 @@ body {
   color: #ddd;
 }
 
+.agent-user {
+  color: #888;
+}
+
 .agent-log-line {
   margin: 0;
   font-size: 11px;
@@ -352,4 +376,397 @@ body {
 
 .agent-input:disabled {
   color: #555;
+}
+
+.agent-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 12px;
+  background: #161616;
+  border-top: 1px solid #2a2a2a;
+}
+
+/* ---- Viewer: library navigation ---- */
+
+.viewer-nav {
+  background: none;
+  border: 1px solid #333;
+  color: #ccc;
+  border-radius: 4px;
+  padding: 2px 8px;
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.viewer-nav:hover {
+  border-color: #666;
+}
+
+.viewer-author {
+  color: #999;
+}
+
+.viewer-nav:focus-visible,
+.viewer-controls button:focus-visible,
+.btn:focus-visible,
+.sidebar-tab:focus-visible,
+.book-open:focus-visible,
+.book-remove:focus-visible,
+.picker-entry:focus-visible {
+  outline: 2px solid #999;
+  outline-offset: 2px;
+}
+
+/* ---- Library ---- */
+
+.app-boot {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #777;
+  font-size: 13px;
+}
+
+.library {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.library-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 12px 24px;
+  background: #111;
+  border-bottom: 1px solid #2a2a2a;
+}
+
+.library-heading {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: #eee;
+  white-space: nowrap;
+}
+
+.library-count {
+  font-weight: 400;
+  color: #888;
+}
+
+.library-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.library-tools .btn {
+  align-self: auto;
+}
+
+.library-covers {
+  font-size: 12px;
+  color: #777;
+  margin-right: 8px;
+}
+
+.library-message {
+  margin: 0;
+  padding: 8px 24px;
+  font-size: 12px;
+  line-height: 1.5;
+  background: #111;
+  border-bottom: 1px solid #2a2a2a;
+}
+
+.library-notice {
+  color: #9c9;
+}
+
+.library-error {
+  color: #d99;
+  white-space: pre-wrap;
+}
+
+.library-main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px;
+}
+
+.library-empty {
+  max-width: 48ch;
+  margin: 0;
+  color: #999;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.library-empty-title {
+  margin: 0 0 6px;
+  font-size: 16px;
+  color: #ddd;
+}
+
+.book-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 28px 20px;
+}
+
+.book-card {
+  position: relative;
+  min-width: 0;
+}
+
+.book-open {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.book-open:disabled {
+  cursor: default;
+}
+
+.book-cover {
+  /* the image is placed over this box, so the 3:4 shape alone sets the height */
+  position: relative;
+  display: block;
+  aspect-ratio: 3 / 4;
+  margin-bottom: 10px;
+  background: #2a2a2a;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  transition: transform 160ms ease-out;
+}
+
+.book-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.book-card-missing .book-cover img {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.book-cover-fallback {
+  display: block;
+  padding: 12px;
+  color: #999;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.book-open:not(:disabled):hover .book-cover,
+.book-open:focus-visible .book-cover {
+  transform: translateY(-3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .book-cover {
+    transition: none;
+  }
+
+  .book-open:hover .book-cover,
+  .book-open:focus-visible .book-cover {
+    transform: none;
+  }
+}
+
+.book-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #eee;
+}
+
+.book-author {
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #999;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.book-status {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #777;
+}
+
+.book-card-missing .book-status {
+  color: #a86;
+}
+
+.book-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(17, 17, 17, 0.85);
+  color: #999;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.55;
+}
+
+.book-card:hover .book-remove,
+.book-card-missing .book-remove,
+.book-remove:focus-visible {
+  opacity: 1;
+}
+
+.book-remove:hover {
+  color: #eee;
+}
+
+/* ---- Dialog (folder and file pickers) ---- */
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+
+.dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  background: #1a1a1a;
+  border: 1px solid #2a2a2a;
+  border-radius: 6px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+}
+
+.dialog-title {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #eee;
+}
+
+.picker-path {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.picker-path label {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #888;
+}
+
+.picker-path .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-list {
+  flex: 1;
+  min-height: 160px;
+  max-height: 50vh;
+  overflow-y: auto;
+  border: 1px solid #2a2a2a;
+  background: #161616;
+}
+
+.picker-entry {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  background: none;
+  border: none;
+  color: #ccc;
+  text-align: left;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.picker-entry:hover {
+  background: #242424;
+}
+
+.picker-entry-file {
+  padding-left: 26px;
+}
+
+.picker-mark {
+  color: #777;
+}
+
+.picker-hint {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: #777;
+}
+
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.dialog-actions .picker-hint {
+  margin-right: auto;
+  padding: 0;
+}
+
+.btn-primary {
+  background: #ddd;
+  border-color: #ddd;
+  color: #111;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #fff;
+  border-color: #fff;
 }

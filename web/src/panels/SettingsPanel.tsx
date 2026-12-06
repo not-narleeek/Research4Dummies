@@ -39,7 +39,9 @@ export default function SettingsPanel({ onChanged }: { onChanged: () => void }) 
 
   const refresh = useCallback(async () => {
     try {
-      setProviders(await fetchProviders());
+      const [listed, oauthStatus] = await Promise.all([fetchProviders(), fetchOAuthStatus()]);
+      setProviders(listed);
+      setOauth(oauthStatus);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -206,11 +208,12 @@ export default function SettingsPanel({ onChanged }: { onChanged: () => void }) 
       <Section label="ACTIVE">
         <div className="mono">{active ?? "none"}</div>
         {providers?.providers
-          .filter((p) => p.connected)
+          .filter((p) => p.connected || p.detail)
           .map((p) => (
-            <div key={p.type} className="provider-row">
+            <div key={p.type} className={`provider-row${p.connected ? "" : " failed"}`}>
               <span className="mono">{p.type}</span>
-              {p.model && <span className="provider-detail">{p.model}</span>}
+              {p.connected && p.model && <span className="provider-detail">{p.model}</span>}
+              {!p.connected && <span className="provider-fail-detail">{p.detail}</span>}
             </div>
           ))}
         <button className="btn btn-danger" onClick={disconnect} disabled={busy !== null || !active}>

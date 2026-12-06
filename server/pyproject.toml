@@ -8,7 +8,7 @@ dependencies = [
     "fastapi>=0.115",
     "keyring>=25.7.0",
     "openai>=3.57.0",
-    "pypdf>=7.1.1",
+    "pymupdf<2",
     "uvicorn[standard]>=0.30",
 ]
 

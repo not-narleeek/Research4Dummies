@@ -5,6 +5,7 @@ import json
 import keyring
 
 SERVICE = "research4dummies"
+OAUTH_TOKENS_KEY = "oauth-claude:tokens"
 
 
 class KeychainUnavailable(Exception):
@@ -36,10 +37,20 @@ def get_secret(key: str) -> str | None:
         raise KeychainUnavailable(str(exc)) from exc
 
 
+def delete_secret(key: str) -> None:
+    """Remove a secret; one that was never stored counts as removed."""
+    try:
+        keyring.delete_password(SERVICE, key)
+    except keyring.errors.PasswordDeleteError:
+        pass
+    except keyring.errors.KeyringError as exc:
+        raise KeychainUnavailable(str(exc)) from exc
+
+
 def set_oauth_tokens(tokens: dict) -> None:
-    set_secret("oauth-claude:tokens", json.dumps(tokens))
+    set_secret(OAUTH_TOKENS_KEY, json.dumps(tokens))
 
 
 def get_oauth_tokens() -> dict | None:
-    raw = get_secret("oauth-claude:tokens")
+    raw = get_secret(OAUTH_TOKENS_KEY)
     return json.loads(raw) if raw else None

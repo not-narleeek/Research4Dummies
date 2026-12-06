@@ -1,10 +1,25 @@
-// Typed helpers for the P0 API contract (see project brief). No router, no extra layers.
+// Typed helpers for the app's API. No router, no extra layers.
 
 export type Book = {
   id: string;
   title: string;
+  author: string; // empty when the file says nothing about it
   page_count: number;
+  added_at: string; // ISO-8601 UTC
+  last_read_at: string | null; // null: never opened
+  last_page: number | null; // 1-based page the reader resumes at
+  path: string; // where the PDF is on disk; the library never moves files
   file_url: string;
+  cover_url: string;
+  missing: boolean; // the file has moved or been deleted since it was registered
+};
+
+export type FolderEntry = { name: string; path: string; kind: "dir" | "pdf" };
+
+export type FolderListing = {
+  path: string;
+  parent: string | null; // null at the filesystem root
+  entries: FolderEntry[];
 };
 
 export type ReaderState = {
@@ -42,27 +57,49 @@ export type OAuthStatus = {
   detail?: string;
 };
 
-async function postJson<T>(url: string, body: unknown): Promise<T> {
+async function send<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
+    // Error responses carry {"detail": "..."}; show that rather than raw JSON.
     const text = await res.text().catch(() => "");
-    throw new Error(`POST ${url} failed (${res.status})${text ? `: ${text}` : ""}`);
+    let detail: string | null = null;
+    try {
+      const parsed = JSON.parse(text) as { detail?: unknown } | null;
+      if (typeof parsed?.detail === "string") detail = parsed.detail;
+    } catch {
+      // not JSON: the raw text is all there is
+    }
+    throw new Error(
+      detail ?? `${method} ${url} failed (${res.status})${text ? `: ${text}` : ""}`,
+    );
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`GET ${url} failed (${res.status})`);
-  return (await res.json()) as T;
-}
+const getJson = <T>(url: string) => send<T>("GET", url);
+const postJson = <T>(url: string, body: unknown) => send<T>("POST", url, body);
 
-export const fetchCurrentBook = () => getJson<Book>("/api/books/current");
+export const fetchBooks = () => getJson<Book[]>("/api/books");
+
+export const fetchCurrentBook = () => getJson<{ book: Book | null }>("/api/books/current");
+
+export const importFolder = (path: string) =>
+  postJson<{ added: Book[]; unreadable: string[] }>("/api/books/import", { path });
+
+export const openBook = (path: string) => postJson<Book>("/api/books", { path });
+
+export const setProgress = (id: string, page: number) =>
+  send<void>("PUT", `/api/books/${id}/progress`, { page });
+
+export const removeBook = (id: string) => send<void>("DELETE", `/api/books/${id}`);
+
+export const listFolder = (path?: string) =>
+  getJson<FolderListing>(path ? `/api/fs?path=${encodeURIComponent(path)}` : "/api/fs");
 
 export const pushReaderState = (state: ReaderState) =>
   postJson<void>("/api/reader/state", state);
@@ -83,12 +120,15 @@ export const fetchOAuthStatus = () => getJson<OAuthStatus>("/api/providers/oauth
 export const disconnectProviders = () =>
   postJson<void>("/api/providers/disconnect", {});
 
+export const resetConversation = () =>
+  postJson<{ ok: boolean }>("/api/agent/reset", {});
+
 export type AgentEvent =
   | { type: "text_delta"; text: string }
   | { type: "tool_call"; name: string; input: unknown }
   | { type: "tool_result"; name: string; result: unknown }
   | { type: "done"; stop_reason?: string }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; code?: "auth_failed" };
 
 /**
  * POST /api/agent/chat and stream SSE events. Must use fetch + ReadableStream
