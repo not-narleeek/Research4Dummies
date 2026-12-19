@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import os
 import secrets as pysecrets
 import threading
@@ -35,6 +36,14 @@ _oauth_lock = threading.Lock()
 # config alone cannot tell, a validated key can be revoked afterwards
 _auth_failed: dict[str, str] = {}
 AUTH_FAILED_DETAIL = "The provider rejected the stored credentials (HTTP 401); reconnect"
+# the last connector built for api-key / local, with the config it was built from: reusing it
+# keeps the HTTP connection open between turns instead of a new TLS handshake per message.
+# oauth-claude is not cached: its access token is checked for refresh on every request.
+_connector: list[tuple[str, object]] = []
+
+
+def _forget_connector() -> None:
+    _connector.clear()
 
 
 class ProviderError(Exception):
@@ -151,6 +160,7 @@ def connect_api_key(body: ApiKeyIn) -> dict:
     cfg["active"] = "api-key"
     config_store.write_config(cfg)
     _auth_failed.pop("api-key", None)
+    _forget_connector()
     return {"ok": True, "active": "api-key"}
 
 
@@ -172,6 +182,7 @@ async def connect_local(body: LocalIn) -> dict:
     cfg["active"] = "local"
     config_store.write_config(cfg)
     _auth_failed.pop("local", None)
+    _forget_connector()
     return {"ok": True, "active": "local"}
 
 
@@ -308,6 +319,7 @@ def disconnect() -> dict:
         cfg.pop(key, None)
     config_store.write_config(cfg)
     _auth_failed.clear()
+    _forget_connector()
     _forget_oauth_problem()
     _pending.update(state=None, verifier=None, detail=None)
     return {"ok": True, "active": None}
@@ -322,6 +334,7 @@ def mark_auth_failed() -> None:
     active = _active_provider()
     if active:
         _auth_failed[active] = AUTH_FAILED_DETAIL
+    _forget_connector()
 
 
 def clear_auth_failure() -> None:
@@ -342,6 +355,15 @@ def get_active_connector():
     pcfg = cfg.get(active) if active else None
     if pcfg is None:
         return None
+    cache_key = json.dumps([active, pcfg], sort_keys=True)
+    if active in ("api-key", "local") and _connector and _connector[0][0] == cache_key:
+        return _connector[0][1]
+
+    def remember(connector):
+        if active in ("api-key", "local"):
+            _connector[:] = [(cache_key, connector)]
+        return connector
+
     if active == "api-key":
         provider = pcfg["provider"]
         secret = secrets.get_secret(f"api-key:{provider}")
@@ -349,10 +371,10 @@ def get_active_connector():
             raise ProviderError(f"No API key stored for {provider}; reconnect it in Settings.")
         full_cfg = {"type": "anthropic" if provider == "anthropic" else provider,
                     "model": pcfg["model"], "base_url": pcfg.get("base_url")}
-        return build_connector(full_cfg, secret)
+        return remember(build_connector(full_cfg, secret))
     if active == "local":
-        return build_connector({"type": "local", "model": pcfg["model"],
-                                "base_url": pcfg["base_url"]})
+        return remember(build_connector({"type": "local", "model": pcfg["model"],
+                                         "base_url": pcfg["base_url"]}))
     if active == "oauth-claude":
         access_token = _oauth_access_token()
         if not access_token:

@@ -2,10 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import {
   exportNotes,
   notesDownloadUrl,
+  type Answer,
   type Capture,
   type ExportedNotes,
   type Highlight,
 } from "../lib/api";
+import EquationMotion from "./EquationMotion";
+
+export type CaptureAction = "explain" | "visualize" | "ask";
 
 type Props = {
   bookId: string;
@@ -19,7 +23,36 @@ type Props = {
   onJump: (highlight: Highlight) => void;
   /** Ask the agent about a note; undefined while no agent is connected. */
   onAsk: ((highlight: Highlight) => void) | undefined;
+  /** The answers kept as cards: each under the note it was about, the rest at the end. */
+  answers: Answer[];
+  onDeleteAnswer: (answer: Answer) => void;
+  onJumpPage: (page: number) => void;
+  /** Explain, Visualize or Ask on the capture: it saves the note, then turns to the
+   * agent; undefined while no agent is connected. */
+  onAction: ((kind: CaptureAction, thought: string) => void) | undefined;
 };
+
+/** An answer kept as a card: its question, and the answer (long ones are cut like notes). */
+function AnswerCard({ answer, onRemove }: { answer: Answer; onRemove: () => void }) {
+  return (
+    <div className="answer">
+      <div className="answer-head">
+        <span className="answer-kind">ANSWER</span>
+        <span className="answer-question">{answer.question}</span>
+        <button
+          className="note-remove"
+          onClick={onRemove}
+          title="Delete this answer"
+          aria-label={`Delete answer ${answer.number}`}
+        >
+          ✕
+        </button>
+      </div>
+      <NoteText quote={answer.answer} thought="" />
+      {answer.motion && <EquationMotion spec={answer.motion} />}
+    </div>
+  );
+}
 
 /** A note's quote and its thought. A long one is cut after a few lines, with the
  * reader's choice to read all of it. */
@@ -68,6 +101,10 @@ export default function NotesPanel({
   onDelete,
   onJump,
   onAsk,
+  answers,
+  onDeleteAnswer,
+  onJumpPage,
+  onAction,
 }: Props) {
   const [thought, setThought] = useState("");
   const [busy, setBusy] = useState(false);
@@ -133,7 +170,9 @@ export default function NotesPanel({
       )}
       {draft && (
         <section className="capture" aria-label="New note">
-          <header className="capture-head">NOTE OF PAGE {draft.page}</header>
+          <header className="capture-head">
+            {draft.figure ? "FIGURE ON PAGE" : "NOTE OF PAGE"} {draft.page}
+          </header>
           <blockquote className="capture-quote">{draft.quote}</blockquote>
           <textarea
             ref={inputRef}
@@ -167,7 +206,63 @@ export default function NotesPanel({
               {busy ? "Saving…" : "Save"}
             </button>
           </div>
+          {onAction && (
+            <div className="capture-agent">
+              <span className="capture-agent-label">Or keep it and ask the agent:</span>
+              <button
+                className="btn"
+                disabled={busy}
+                title="Save this note, then ask the agent to explain it"
+                onClick={() => onAction("explain", thought.trim())}
+              >
+                {draft.figure ? "Read this figure" : "Explain"}
+              </button>
+              {!draft.figure && (
+                <button
+                  className="btn"
+                  disabled={busy}
+                  title="Save this note, then ask the agent what the expression looks like"
+                  onClick={() => onAction("visualize", thought.trim())}
+                >
+                  Visualize
+                </button>
+              )}
+              <button
+                className="btn"
+                disabled={busy}
+                title="Save this note, then write your own question for the agent"
+                onClick={() => onAction("ask", thought.trim())}
+              >
+                Ask
+              </button>
+            </div>
+          )}
         </section>
+      )}
+      {answers.filter((a) => a.note === null).length > 0 && (
+        <>
+          <div className="panel-toolbar">
+            <span className="panel-toolbar-label">ANSWERS · {answers.filter((a) => a.note === null).length}</span>
+          </div>
+          <ul className="note-list">
+            {answers
+              .filter((a) => a.note === null)
+              .map((answer) => (
+                <li key={answer.id} className="note">
+                  <button
+                    className="note-open note-open-page"
+                    onClick={() => onJumpPage(answer.page)}
+                    title="Go to the page this answer is about"
+                  >
+                    <span className="note-head">
+                      NO. {answer.number} · P: {answer.page}
+                    </span>
+                  </button>
+                  <AnswerCard answer={answer} onRemove={() => void onDeleteAnswer(answer)} />
+                </li>
+              ))}
+          </ul>
+        </>
       )}
 
       {loadError && (
@@ -177,9 +272,13 @@ export default function NotesPanel({
       )}
       {!draft && highlights.length === 0 && !loadError && (
         <div className="panel-empty">
-          <p className="panel-hint">Highlight a passage in the document to keep it as a note.</p>
+          <p className="panel-hint">
+            Click a passage or a figure in the document to keep it as a note.
+          </p>
           <p className="panel-hint-keys">
-            Select text with the mouse. A note card opens here with the quote.
+            What the pointer rests on is outlined: a paragraph, a figure, a table. Click to
+            keep it. A note card opens here with the quote, and the agent can be asked to
+            explain it.
             <br />
             <kbd>Enter</kbd> saves · <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a line ·{" "}
             <kbd>Esc</kbd> cancels
@@ -206,8 +305,10 @@ export default function NotesPanel({
                   title="Go to this passage"
                 >
                   <span className="note-head">
-                    NO. {highlight.number} · P: {highlight.page} · {words}{" "}
-                    {words === 1 ? "WORD" : "WORDS"}
+                    NO. {highlight.number} · P: {highlight.page} ·{" "}
+                    {highlight.figure
+                      ? "FIGURE"
+                      : `${words} ${words === 1 ? "WORD" : "WORDS"}`}
                   </span>
                   <NoteText quote={highlight.quote} thought={highlight.thought} />
                 </div>
@@ -229,6 +330,15 @@ export default function NotesPanel({
                 >
                   ✕
                 </button>
+                {answers
+                  .filter((answer) => answer.note === highlight.number)
+                  .map((answer) => (
+                    <AnswerCard
+                      key={answer.id}
+                      answer={answer}
+                      onRemove={() => void onDeleteAnswer(answer)}
+                    />
+                  ))}
               </li>
             );
           })}

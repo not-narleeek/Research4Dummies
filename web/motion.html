@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- The equation-in-movement renderer, on its own page so the app can show it in a
+     sandboxed frame: it runs scripts, and has no origin, so no storage and nothing of
+     the app; the policy below lets it load only its own scripts, styles and fonts. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; connect-src 'none'"
+    />
+    <title>Equation in movement</title>
+    <script type="module" src="/src/motion-frame/main.ts"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

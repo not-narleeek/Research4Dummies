@@ -136,6 +136,7 @@ def test_notes_are_exported_into_one_file_beside_the_pdf(
         "path": str(notes_file),
         "file": notes_file.name,
         "notes": 3,
+        "answers": 0,
     }
     # reading order: by page, then by note number
     assert notes_file.read_text() == (
@@ -156,3 +157,20 @@ def test_notes_are_exported_into_one_file_beside_the_pdf(
     client.delete(f"/api/books/{book['id']}/highlights/{gone['id']}")
     assert client.post(f"/api/books/{book['id']}/notes.md").json()["notes"] == 2
     assert "> later" not in notes_file.read_text()
+
+
+def test_a_figure_is_captured_by_its_box_and_the_text_inside_it(folder, make_pdf, import_folder):
+    make_pdf(folder / "book.pdf", title="Book")
+    book = import_folder(folder)["added"][0]
+
+    resp = capture(book, quads=[[40.0, 200.0, 260.0, 140.0]], quote="Figure 1: a wave", figure=True)
+    assert resp.status_code == 201
+    saved = resp.json()
+    assert saved["figure"] is True
+    assert saved["card"] == "cards/0001-figure-1-a-wave.md"
+    assert client.get(f"/api/books/{book['id']}/highlights").json() == [saved]
+
+    # a figure without words is still a note; a passage without words is not a note
+    assert capture(book, quote="", figure=True, quads=[[40, 300, 50, 50]]).json()["quote"] == "[Figure]"
+    assert capture(book, quote="").status_code == 422
+    assert capture(book, quads=[[40, 300, 0, 50]]).status_code == 422

@@ -170,6 +170,35 @@ def test_api_key_without_a_stored_key_cannot_connect(isolated_app_state):
         prov.get_active_connector()
 
 
+def test_connector_is_reused_until_the_provider_is_reconnected(isolated_app_state, monkeypatch):
+    built = []
+
+    def fake_build(provider_cfg, secret=None):
+        built.append(secret)
+        return f"connector-{len(built)}"
+
+    monkeypatch.setattr("app.runtime.build_connector", fake_build)
+    monkeypatch.setattr(prov, "_validate_openai", lambda *a: None)
+    config_store.write_config(
+        {"active": "api-key", "api-key": {"provider": "glm", "model": "m", "base_url": "u"}}
+    )
+    isolated_app_state.set("api-key:glm", "old-key")
+
+    # a turn does not rebuild the connector: its connection stays open between messages
+    assert prov.get_active_connector() == "connector-1"
+    assert prov.get_active_connector() == "connector-1"
+
+    # a 401 drops it, so the next turn does not reuse a connector with rejected credentials
+    prov.mark_auth_failed()
+    assert prov.get_active_connector() == "connector-2"
+
+    # reconnecting (a new key under the same config) is picked up
+    resp = client.post("/api/providers/api-key", json=GLM)
+    assert resp.status_code == 200
+    assert prov.get_active_connector() == "connector-3"
+    assert built == ["old-key", "old-key", "glm-key"]
+
+
 def test_credentials_rejected_on_a_request_mark_the_provider(isolated_app_state):
     config_store.write_config(
         {"active": "api-key", "api-key": {"provider": "glm", "model": "m", "base_url": "u"}}

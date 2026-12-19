@@ -15,6 +15,17 @@ def to_anthropic_messages(messages: list[dict]) -> list[dict]:
         for b in m["content"]:
             if b["type"] == "text":
                 content.append({"type": "text", "text": b["text"]})
+            elif b["type"] == "image":
+                content.append(
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": b["media_type"],
+                            "data": b["data"],
+                        },
+                    }
+                )
             elif b["type"] == "tool_use":
                 content.append(
                     {"type": "tool_use", "id": b["id"], "name": b["name"], "input": b["input"]}
@@ -42,6 +53,10 @@ def to_openai_messages(system: str | None, messages: list[dict]) -> list[dict]:
             for b in m["content"]:
                 if b["type"] == "text":
                     parts.append({"type": "text", "text": b["text"]})
+                elif b["type"] == "image":
+                    parts.append(
+                        {"type": "image_url", "image_url": {"url": f"data:{b['media_type']};base64,{b['data']}"}}
+                    )
                 elif b["type"] == "tool_result":
                     tool_results.append(b)
             if tool_results:

@@ -6,13 +6,18 @@ import NotesPanel from "./panels/NotesPanel";
 import LibraryView from "./library/LibraryView";
 import PathPicker from "./library/PathPicker";
 import {
+  fetchAnswers,
   fetchCurrentBook,
   fetchHighlights,
   fetchProviders,
   openBook,
+  removeAnswer,
   removeHighlight,
+  saveAnswer,
   saveHighlight,
+  type Answer,
   type Book,
+  type MotionSpec,
   type Capture,
   type Highlight,
   type ProvidersResponse,
@@ -33,11 +38,12 @@ export default function App() {
   const [picking, setPicking] = useState(false);
   // The open book's saved highlights, and the passage waiting to be saved or cancelled.
   const [highlights, setHighlights] = useState<Highlight[]>([]);
+  const [answers, setAnswers] = useState<Answer[]>([]); // answers kept as cards
   const [draft, setDraft] = useState<Capture | null>(null);
   const [noteError, setNoteError] = useState<string | null>(null);
   const [jump, setJump] = useState<Jump | null>(null);
-  // a note to ask the agent about: its reference, put in the agent's input
-  const [ask, setAsk] = useState<{ mention: string; nonce: number } | null>(null);
+  // a note or capture for the agent: a reference put into its input, or a whole message sent at once
+  const [ask, setAsk] = useState<{ mention: string; nonce: number; send?: string } | null>(null);
   const loadingHighlightsFor = useRef<string | null>(null);
 
   const reader = view?.kind === "reader" ? view.book : null;
@@ -67,9 +73,11 @@ export default function App() {
     setNoteError(null);
     // Highlights of a book that was just left must not land on the one opened now.
     loadingHighlightsFor.current = book.id;
-    fetchHighlights(book.id).then(
-      (loaded) => {
-        if (loadingHighlightsFor.current === book.id) setHighlights(loaded);
+    Promise.all([fetchHighlights(book.id), fetchAnswers(book.id)]).then(
+      ([loaded, kept]) => {
+        if (loadingHighlightsFor.current !== book.id) return;
+        setHighlights(loaded);
+        setAnswers(kept);
       },
       (e: unknown) => {
         if (loadingHighlightsFor.current === book.id) setNoteError(errorText(e));
@@ -93,6 +101,44 @@ export default function App() {
   const askAbout = (highlight: Highlight) => {
     setAsk({ mention: `@No.${highlight.number} `, nonce: Date.now() });
     setTab("agent");
+  };
+
+  // "Explain", "Visualize" and "Ask" on a capture: the passage is kept as a note
+  // first, then the agent is given its reference. Explain and Visualize send their
+  // question at once; Ask leaves the writing of it to the reader.
+  const actOnCapture = async (kind: "explain" | "visualize" | "ask", thought: string) => {
+    if (!draft || !reader) return;
+    const capture = draft;
+    const saved = await saveHighlight(reader.id, capture, thought);
+    setHighlights((all) => [saved, ...all]);
+    setDraft(null);
+    const mention = `@No.${saved.number}`;
+    const question = {
+      explain: capture.figure
+        ? `${mention} Read this figure: what it plots, panel by panel, its axes, and what to take from it.`
+        : `${mention} Explain this passage: the intuition first, then the detail.`,
+      visualize: `${mention} Put this expression in movement with show_equation_motion, then explain it: name each symbol and say what its term does, and say what the plot shows as each quantity moves.`,
+      ask: "",
+    }[kind];
+    setAsk({ mention: `${mention} `, nonce: Date.now(), send: question || undefined });
+    setTab("agent");
+  };
+
+  const keepAnswer = async (kept: {
+    question: string;
+    answer: string;
+    notes: string[];
+    motion?: MotionSpec;
+  }) => {
+    if (!reader) throw new Error("No document is open.");
+    const saved = await saveAnswer(reader.id, kept);
+    setAnswers((all) => [...all, saved]);
+    return saved;
+  };
+
+  const deleteAnswer = async (answer: Answer) => {
+    await removeAnswer(answer.id);
+    setAnswers((all) => all.filter((a) => a.id !== answer.id));
   };
 
   const deleteNote = async (highlight: Highlight) => {
@@ -163,6 +209,10 @@ export default function App() {
                   onSave={saveCapture}
                   onCancel={() => setDraft(null)}
                   onDelete={deleteNote}
+                  answers={answers}
+                  onDeleteAnswer={deleteAnswer}
+                  onAction={active ? actOnCapture : undefined}
+                  onJumpPage={(page) => setJump({ page, nonce: Date.now() })}
                   onAsk={active ? askAbout : undefined}
                   onJump={(highlight) =>
                     setJump({ page: highlight.page, highlightId: highlight.id, nonce: Date.now() })
@@ -170,7 +220,14 @@ export default function App() {
                 />
               </div>
               <div className="sidebar-pane" hidden={tab !== "agent"}>
-                <AgentPanel activeProvider={active} highlights={highlights} ask={ask} />
+                <AgentPanel
+                  key={reader.id}
+                  bookId={reader.id}
+                  activeProvider={active}
+                  highlights={highlights}
+                  ask={ask}
+                  onSaveAnswer={keepAnswer}
+                />
 
               </div>
               {tab === "settings" && (

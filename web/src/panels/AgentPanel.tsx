@@ -1,28 +1,80 @@
 import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { agentChat, resetConversation, type AgentEvent, type Highlight } from "../lib/api";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
+import EquationMotion from "./EquationMotion";
+import type { MotionSpec } from "../lib/motion";
+import {
+  agentChat,
+  resetConversation,
+  type AgentEvent,
+  type Answer,
+  type Highlight,
+} from "../lib/api";
 
+// One line of the log: the reader's message, the agent's answer, what the agent is
+// doing between the two, an error, or the end of an answer (with what it said).
 type Entry =
   | { kind: "user"; text: string }
   | { kind: "text"; text: string }
-  | { kind: "log"; line: string }
+  | { kind: "status"; line: string }
+  | { kind: "motion"; spec: MotionSpec }
   | { kind: "error"; message: string }
-  | { kind: "done" };
+  | { kind: "done"; question: string; text: string; notes: string[]; motion?: MotionSpec };
+
+// What a tool call reads as to the reader: the document being read, not JSON.
+const STATUS: Record<string, (input: { page?: number; see_figures?: boolean; query?: string }) => string> = {
+  get_reader_state: () => "Checking where you are…",
+  read_page: (i) => `Reading p. ${i.page}${i.see_figures ? " and its figures" : ""}…`,
+  get_document_map: () => "Looking at the document's sections…",
+  search_document: (i) => `Searching the document for “${i.query}”…`,
+};
 
 function eventToEntry(event: AgentEvent): Entry {
   switch (event.type) {
     case "text_delta":
       return { kind: "text", text: event.text };
-    case "tool_call":
-      return { kind: "log", line: `→ ${event.name}(${JSON.stringify(event.input)})` };
+    case "tool_call": {
+      const say = STATUS[event.name];
+      return {
+        kind: "status",
+        line: say ? say(event.input as never) : `Running ${event.name}…`,
+      };
+    }
     case "tool_result":
-      return { kind: "log", line: `← ${event.name} ${JSON.stringify(event.result)}` };
+      throw new Error("what the agent read is not shown");
     case "error":
       return { kind: "error", message: event.message };
     case "done":
-      return { kind: "done" };
+      throw new Error("made where the log can be looked at");
   }
+}
+
+/** The entry for the end of an exchange: the question, the answer it got, the notes
+ * asked about, and the equation in movement it showed, if it showed one. */
+function doneOf(prev: Entry[]): Entry {
+  let text = "";
+  for (let i = prev.length - 1; i >= 0 && prev[i].kind === "text"; i--) {
+    const piece: Extract<Entry, { kind: "text" }> = prev[i] as never;
+    text = piece.text + text;
+  }
+  const motion = prev.findLast((entry) => entry.kind === "motion");
+
+  const asked = prev.findLast((entry) => entry.kind === "user");
+  const question = asked?.kind === "user" ? asked.text : "";
+  const notes =
+    asked?.kind === "user"
+      ? splitMentions(question).filter((part) => part.note !== null).map((part) => `No.${part.note}`)
+      : [];
+  return {
+    kind: "done",
+    question,
+    text,
+    notes,
+    motion: motion?.kind === "motion" ? motion.spec : undefined,
+  };
 }
 
 function errorEntry(e: unknown): Entry {
@@ -65,15 +117,23 @@ function matches(highlight: Highlight, query: string): boolean {
 }
 
 export default function AgentPanel({
+  bookId,
   activeProvider,
   highlights,
   ask,
+  onSaveAnswer,
 }: {
+  bookId: string;
   activeProvider: string | null;
   /** The open book's saved notes, offered on `@`. */
   highlights: Highlight[];
-  /** Set by "Ask" on a note: its reference goes into the input (nonce: once per click). */
-  ask: { mention: string; nonce: number } | null;
+  /** Set by "Ask", "Explain" or "Visualize" on a capture or a note: `send` is a whole
+   * message to send at once, `mention` only a reference for the input (nonce: once per click). */
+  ask: { mention: string; nonce: number; send?: string } | null;
+  /** Keep an answer as a card beside the PDF. */
+  onSaveAnswer: (
+    kept: { question: string; answer: string; notes: string[]; motion?: MotionSpec },
+  ) => Promise<Answer>;
 }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [draft, setDraft] = useState("");
@@ -82,6 +142,8 @@ export default function AgentPanel({
   const [picker, setPicker] = useState<{ at: number; query: string } | null>(null);
   const [active, setActive] = useState(0);
   const [caret, setCaret] = useState<number | null>(null);
+  // answers kept as notes: the log entry they ended at -> the card's number
+  const [keptNotes, setKeptNotes] = useState<Record<number, number>>({});
   const logRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -107,16 +169,19 @@ export default function AgentPanel({
     setCaret(null);
   }, [caret]);
 
-  // "Ask" on a note puts its reference in the input; the question is the reader's to type.
+  // "Ask" on a note or capture puts its reference in the input; the question is the
+  // reader's to type. "Explain" and "Visualize" send a whole message at once.
   useEffect(() => {
     if (!ask) return;
-    setDraft(ask.mention);
+    setDraft(ask.send ?? ask.mention);
     setPicker(null);
     inputRef.current?.focus();
+    if (ask.send) void send(ask.send);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask]);
 
-  const send = async () => {
-    const message = draft.trim();
+  const send = async (typed?: string) => {
+    const message = (typed ?? draft).trim();
     if (!message || streaming) return;
     const referred = new Set(splitMentions(message).map((part) => part.note));
     setDraft("");
@@ -129,6 +194,19 @@ export default function AgentPanel({
         highlights.filter((h) => referred.has(h.number)).map((h) => h.id),
         (event) =>
           setEntries((prev) => {
+            if (event.type === "done") return [...prev, doneOf(prev)];
+            // an equation in movement is shown as the agent writes it; one the server
+            // refused is taken away, and the agent writes it again
+            if ("name" in event && event.name === "show_equation_motion") {
+              if (event.type === "tool_call") {
+                const spec = event.input as MotionSpec;
+                return [...prev, { kind: "motion", spec }];
+              }
+              const ok = ("result" in event && (event.result as { ok?: boolean } | null)?.ok) ?? false;
+              const last = prev[prev.length - 1];
+              return ok || last?.kind !== "motion" ? prev : prev.slice(0, -1);
+            }
+            if (event.type === "tool_result") return prev; // what the agent read is not shown
             const entry = eventToEntry(event);
             // Merge consecutive text deltas into one block.
             const last = prev[prev.length - 1];
@@ -137,6 +215,7 @@ export default function AgentPanel({
             }
             return [...prev, entry];
           }),
+        bookId,
       );
     } catch (e) {
       setEntries((prev) => [...prev, errorEntry(e)]);
@@ -145,12 +224,29 @@ export default function AgentPanel({
     }
   };
 
+  const keep = async (index: number) => {
+    const entry = entries[index];
+    if (entry.kind !== "done") return;
+    try {
+      const saved = await onSaveAnswer({
+        question: entry.question,
+        answer: entry.text,
+        notes: highlights.filter((h) => entry.notes.includes(`No.${h.number}`)).map((h) => h.id),
+        motion: entry.motion,
+      });
+      setKeptNotes((all) => ({ ...all, [index]: saved.number }));
+    } catch (e) {
+      setEntries((prev) => [...prev, errorEntry(e)]);
+    }
+  };
+
   // The server keeps the conversation; it has to forget it too, or the next
   // message would be answered with context the log no longer shows.
   const newConversation = async () => {
     try {
-      await resetConversation();
+      await resetConversation(bookId);
       setEntries([]);
+      setKeptNotes({});
     } catch (e) {
       setEntries((prev) => [...prev, errorEntry(e)]);
     }
@@ -200,22 +296,44 @@ export default function AgentPanel({
           if (entry.kind === "text")
             return (
               <div key={i} className="agent-text agent-md">
-                <Markdown remarkPlugins={[remarkGfm]}>{entry.text}</Markdown>
+                <Markdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>
+                  {entry.text}
+                </Markdown>
               </div>
             );
-          if (entry.kind === "log")
+          if (entry.kind === "status")
             return (
-              <p key={i} className="agent-log-line mono">
+              <p key={i} className="agent-log-line" role="status">
                 {entry.line}
               </p>
             );
+          if (entry.kind === "motion")
+            return <EquationMotion key={i} spec={entry.spec} />;
           if (entry.kind === "error")
             return (
               <p key={i} className="agent-error">
                 {entry.message}
               </p>
             );
-          return <hr key={i} className="agent-done" />;
+          // the end of an answer: it can be kept as a note, unless it already was
+          if (!entry.text) return <hr key={i} className="agent-done" />;
+          return (
+            <div key={i} className="agent-foot">
+              {keptNotes[i] !== undefined ? (
+                <span className="agent-kept" role="status">
+                  Kept · No. {keptNotes[i]}
+                </span>
+              ) : (
+                <button
+                  className="btn"
+                  onClick={() => void keep(i)}
+                  title="Keep this answer as a note beside the PDF"
+                >
+                  Keep as note
+                </button>
+              )}
+            </div>
+          );
         })}
       </div>
       <div className="agent-composer">

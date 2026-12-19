@@ -26,14 +26,22 @@ class ProgressIn(BaseModel):
 class HighlightIn(BaseModel):
     page: int = Field(ge=1)
     quads: list[Quad] = Field(min_length=1)
-    quote: str
+    figure: bool = False  # the note captures a figure, and the quote is the text inside it
+    quote: str  # read after `figure`: a figure may hold no text, a passage is its text
     thought: str = ""
+
+    @field_validator("quads")
+    @classmethod
+    def quads_are_boxes(cls, value: list[Quad]) -> list[Quad]:
+        if any(w <= 0 or h <= 0 for _, _, w, h in value):
+            raise ValueError("a box has no size")
+        return value
 
     @field_validator("quote")
     @classmethod
-    def quote_has_text(cls, value: str) -> str:
+    def quote_has_text(cls, value: str, info) -> str:
         value = value.strip()
-        if not value:
+        if not value and not info.data.get("figure"):
             raise ValueError("the quote is empty")
         return value
 
@@ -143,10 +151,28 @@ def add_highlight(book_id: str, body: HighlightIn) -> dict:
     try:
         return library.add_highlight(
             book, body.page, [list(quad) for quad in body.quads],
-            body.quote, body.thought.strip(),
+            body.quote or library.FIGURE_QUOTE, body.thought.strip(), body.figure,
         )
     except OSError as exc:
         raise HTTPException(500, f"The note could not be written beside the PDF: {exc}") from exc
+
+
+@router.get("/{book_id}/answers")
+def list_answers(book_id: str) -> list[dict]:
+    """The answers the reader kept in this book."""
+    return library.list_answers(_require(book_id))
+
+
+@router.get("/{book_id}/pages/{number}/blocks")
+def page_blocks(book_id: str, number: int) -> dict:
+    """What a page holds for the reader to hover: its text blocks and its figures."""
+    book = _require(book_id)
+    if book["missing"]:
+        raise HTTPException(410, "The file has moved or been deleted.")
+    blocks = pdfs.cached_page_blocks(Path(book["path"]), number)
+    if blocks is None:
+        raise HTTPException(404, f"Page {number} of this book cannot be read.")
+    return blocks
 
 
 @router.delete("/{book_id}/highlights/{highlight_id}", status_code=204)

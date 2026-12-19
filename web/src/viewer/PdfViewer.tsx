@@ -5,11 +5,13 @@ import { TextLayer } from "pdfjs-dist";
 // Vite ?url import so the worker bundles and resolves at runtime.
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
+  fetchPageBlocks,
   pushReaderState,
   setProgress,
   type Book,
   type Capture,
   type Highlight,
+  type PageBlock,
   type Quad,
 } from "../lib/api";
 
@@ -20,12 +22,17 @@ const ZOOM_STEP = 1.2;
 const PAGE_PAD = 16; // padding around pages inside the scroll area
 const PROGRESS_DELAY = 300; // ms of quiet after a page change before saving where the reader is
 const FLASH_MS = 1600; // how long a jumped-to highlight stands out
+const HOVER_SLOP = 2; // page points around a text block that still count as on it
+
+const FIGURE_QUOTE = "[Figure]"; // a figure that holds no text
 
 const clampPage = (page: number, pageCount: number) =>
   Math.max(1, Math.min(page, Math.max(pageCount, 1)));
 
 /** Where the reader asked to be taken: a page, and the highlight to point out on it. */
-export type Jump = { page: number; highlightId: string; nonce: number };
+// where the sidebar asks the viewer to go: a page, and the note on it to point out (an
+// answer kept on no note has a page only)
+export type Jump = { page: number; highlightId?: string; nonce: number };
 
 type Props = {
   book: Book;
@@ -40,72 +47,42 @@ type Props = {
 
 type Mark = { quads: Quad[]; className: string; id?: string };
 
-/**
- * Selection rectangles as page points measured from the page's top-left corner,
- * so they hold at any zoom: one box per text line, clipped to the page.
- */
-function toPageQuads(boxes: Box[], page: DOMRect, scale: number): Quad[] {
-  const inside: { x: number; y: number; w: number; h: number }[] = [];
-  for (const box of boxes) {
-    const x0 = Math.max(0, (box.left - page.left) / scale);
-    const y0 = Math.max(0, (box.top - page.top) / scale);
-    const x1 = Math.min(page.width / scale, (box.right - page.left) / scale);
-    const y1 = Math.min(page.height / scale, (box.bottom - page.top) / scale);
-    if (x1 > x0 && y1 > y0) inside.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
-  }
-  // The text layer boxes each line piece by piece: merge a line's pieces into one.
-  const lines: typeof inside = [];
-  for (const box of inside.sort((a, b) => a.y - b.y)) {
-    const line = lines.find((l) => Math.abs(l.y - box.y) < Math.min(l.h, box.h) / 2);
-    if (!line) {
-      lines.push({ ...box });
-      continue;
+/** A page's blocks with their boxes moved from the unrotated page into the page as
+ * it is laid out: page points from its top-left, so they hold at any zoom. */
+type Hoverable = Omit<PageBlock, "bbox" | "lines"> & { bbox: Quad; lines: Quad[] };
+
+function toLaidOut([x, y, w, h]: Quad, layout: PageViewport): Quad {
+  // the unflipped viewport's matrix maps the page's top-left frame (y down, as
+  // the blocks are) onto the page as laid out, the page's rotation included
+  const [a, b, c, d, e, f] = layout.transform;
+  const corner = (px: number, py: number): [number, number] => [
+    (a * px + c * py + e) / layout.scale,
+    (b * px + d * py + f) / layout.scale,
+  ];
+  const [x0, y0] = corner(x, y);
+  const [x1, y1] = corner(x + w, y + h);
+  return [Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)];
+}
+
+/** The block the point rests on: a figure before the text, then the smallest one. */
+function blockAt(blocks: Hoverable[], x: number, y: number): Hoverable | null {
+  let found: Hoverable | null = null;
+  let area = Infinity;
+  let figure = false;
+  for (const block of blocks) {
+    const [bx, by, bw, bh] = block.bbox;
+    const slop = block.kind === "text" ? HOVER_SLOP : 0;
+    if (x < bx - slop || x > bx + bw + slop || y < by - slop || y > by + bh + slop) continue;
+    if (figure && block.kind !== "figure") continue;
+    figure ||= block.kind === "figure";
+    if (bw * bh < area) {
+      found = block;
+      area = bw * bh;
     }
-    const x0 = Math.min(line.x, box.x);
-    const y0 = Math.min(line.y, box.y);
-    line.w = Math.max(line.x + line.w, box.x + box.w) - x0;
-    line.h = Math.max(line.y + line.h, box.y + box.h) - y0;
-    line.x = x0;
-    line.y = y0;
   }
-  return lines.map((l) => [
-    Math.round(l.x * 10) / 10,
-    Math.round(l.y * 10) / 10,
-    Math.round(l.w * 10) / 10,
-    Math.round(l.h * 10) / 10,
-  ]);
+  return found;
 }
 
-/** A text box in client pixels. */
-type Box = { left: number; right: number; top: number; bottom: number };
-
-/**
- * What a selection covers on a page: one box per text-layer span it reaches, with
- * the first and the last cut where the selection starts and ends. The boxes are
- * measured on the span elements, not on the range: the text layer sizes its spans
- * with CSS transforms, which range rectangles do not follow.
- */
-function selectedBoxes(range: Range, layer: HTMLElement): Box[] {
-  const start = range.startContainer.nodeType === Node.TEXT_NODE ? range.startContainer : null;
-  const end = range.endContainer.nodeType === Node.TEXT_NODE ? range.endContainer : null;
-  const boxes: Box[] = [];
-  for (const span of layer.querySelectorAll("span")) {
-    const node = span.firstChild;
-    if (!node || node.nodeType !== Node.TEXT_NODE || !node.textContent) continue;
-    if (!range.intersectsNode(span)) continue;
-    const rect = span.getBoundingClientRect();
-    const length = node.textContent.length;
-    const from = node === start ? range.startOffset / length : 0;
-    const to = node === end ? range.endOffset / length : 1;
-    boxes.push({
-      left: rect.left + rect.width * from,
-      right: rect.left + rect.width * to,
-      top: rect.top,
-      bottom: rect.bottom,
-    });
-  }
-  return boxes;
-}
 
 export default function PdfViewer({
   book,
@@ -129,6 +106,14 @@ export default function PdfViewer({
   const stageRef = useRef<HTMLDivElement>(null);
   const renderTasksRef = useRef<pdfjs.RenderTask[]>([]);
   const viewports = useRef(new WeakMap<HTMLElement, PageViewport>());
+  // the same viewports unflipped: their matrix takes the top-left frame the
+  // server's blocks are in (the rendering viewport flips y, as PDF has it up)
+  const layouts = useRef(new WeakMap<HTMLElement, PageViewport>());
+  // what the pointer can rest on, per page element: the page's blocks once laid out
+  const hoverable = useRef(new WeakMap<HTMLElement, Hoverable[]>());
+  const hoverBoxes = useRef(new WeakMap<HTMLElement, HTMLElement>());
+  const resting = useRef(new WeakMap<HTMLElement, Hoverable | undefined>());
+  const blocksOfPage = useRef(new Map<number, Promise<PageBlock[]>>());
   // page | mode | zoom | width of the pages now on stage, and whether a render is under way
   const painted = useRef("");
   const rendering = useRef(false);
@@ -208,7 +193,7 @@ export default function PdfViewer({
   useEffect(() => {
     if (!jump) return;
     setPage(clampPage(jump.page, pageCount));
-    setFlashId(jump.highlightId);
+    setFlashId(jump.highlightId ?? null);
   }, [jump, pageCount]);
 
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
@@ -270,22 +255,76 @@ export default function PdfViewer({
     }, FLASH_MS);
   };
 
-  // A finished text selection on one page becomes a capture: it is cleared at
-  // once and shown back as a pending highlight that holds at any zoom.
-  const finishSelection = () => {
-    const selection = window.getSelection();
-    if (!selection || selection.isCollapsed || !selection.rangeCount) return;
-    const range = selection.getRangeAt(0);
-    const pageEl = range.startContainer.parentElement?.closest<HTMLElement>(".viewer-page");
-    const layer = pageEl?.querySelector<HTMLElement>(".textLayer");
+  /** The page's blocks, fetched once per page whatever the zoom. A fetch that
+   * failed is not kept: the next time the page is laid out asks again. */
+  const blocksOf = (num: number) => {
+    let blocks = blocksOfPage.current.get(num);
+    if (!blocks) {
+      blocks = fetchPageBlocks(book.id, num).then(
+        (page) => page.blocks,
+        () => [], // for now: this page simply has nothing to rest on
+      );
+      blocksOfPage.current.set(num, blocks);
+      void blocks.then((loaded) => {
+        if (!loaded) blocksOfPage.current.delete(num);
+      });
+    }
+    return blocks;
+  };
+
+  /** The page element under the pointer; null off every page. */
+  const pointedAt = (target: EventTarget | null) => {
+    const pageEl = target instanceof Element ? target.closest<HTMLElement>(".viewer-page") : null;
     const viewport = pageEl && viewports.current.get(pageEl);
-    if (!pageEl || !layer || !viewport || !layer.contains(range.endContainer)) return;
-    const quote = selection.toString().replace(/\s+/g, " ").trim();
-    const boxes = selectedBoxes(range, layer);
-    if (!quote || boxes.length === 0) return;
-    const quads = toPageQuads(boxes, pageEl.getBoundingClientRect(), viewport.scale);
-    selection.removeAllRanges();
-    onCapture({ page: Number(pageEl.dataset.page), quads, quote });
+    if (!pageEl || !viewport) return null;
+    return pageEl;
+  };
+
+  // The pointer resting on a block outlines it; a click keeps it as a capture,
+  // shown back as a pending highlight that holds at any zoom.
+  const hover = (e: React.MouseEvent) => {
+    const at = pointedAt(e.target);
+    if (!at) return;
+    const pageEl = at;
+    const box = hoverBoxes.current.get(pageEl);
+    const viewport = viewports.current.get(pageEl);
+    if (!box || !viewport) return;
+    const rect = pageEl.getBoundingClientRect();
+    const block = blockAt(
+      hoverable.current.get(pageEl) ?? [],
+      (e.clientX - rect.left) / viewport.scale,
+      (e.clientY - rect.top) / viewport.scale,
+    );
+    resting.current.set(pageEl, block ?? undefined);
+    box.hidden = !block;
+    if (!block) return;
+    const [x, y, w, h] = block.bbox;
+    box.style.left = `${x * viewport.scale}px`;
+    box.style.top = `${y * viewport.scale}px`;
+    box.style.width = `${w * viewport.scale}px`;
+    box.style.height = `${h * viewport.scale}px`;
+  };
+
+  const leave = () => {
+    for (const pageEl of stageRef.current?.querySelectorAll<HTMLElement>(".viewer-page") ?? []) {
+      const box = hoverBoxes.current.get(pageEl);
+      if (box) box.hidden = true;
+      resting.current.set(pageEl, undefined);
+    }
+  };
+
+  const click = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    const pageEl = pointedAt(e.target);
+    const block = pageEl && resting.current.get(pageEl);
+    if (!pageEl || !block) return;
+    const figure = block.kind === "figure";
+    onCapture({
+      page: Number(pageEl.dataset.page),
+      quads: figure ? [block.bbox] : block.lines,
+      quote: block.text || (figure ? FIGURE_QUOTE : ""),
+      figure: figure || undefined,
+    });
   };
 
   // Render the visible page(s) + text layer + highlights.
@@ -338,6 +377,10 @@ export default function PdfViewer({
           pageEl.style.height = `${viewport.height}px`;
           pageEl.style.setProperty("--scale-factor", String(scale));
           viewports.current.set(pageEl, viewport);
+          layouts.current.set(
+            pageEl,
+            pdfPage.getViewport({ scale, dontFlip: true }),
+          );
 
           const canvas = document.createElement("canvas");
           const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -371,6 +414,23 @@ export default function PdfViewer({
           if (cancelled) return;
           textDiv.style.width = `${viewport.width}px`;
           textDiv.style.height = `${viewport.height}px`;
+
+          const hoverBox = document.createElement("div");
+          hoverBox.className = "hover-box";
+          hoverBox.hidden = true;
+          pageEl.appendChild(hoverBox);
+          hoverBoxes.current.set(pageEl, hoverBox);
+          void blocksOf(num).then((blocks) => {
+            if (cancelled || !pageEl.isConnected) return;
+            const layout = layouts.current.get(pageEl);
+            if (!layout) return;
+            const laid = blocks.map((block) => ({
+              ...block,
+              bbox: toLaidOut(block.bbox, layout),
+              lines: block.lines.map((line) => toLaidOut(line, layout)),
+            }));
+            hoverable.current.set(pageEl, laid);
+          });
         }
         rendering.current = false;
         revealFlash(stageEl);
@@ -453,7 +513,13 @@ export default function PdfViewer({
           Open…
         </button>
       </div>
-      <div className="viewer-scroll" ref={scrollRef} onMouseUp={finishSelection}>
+      <div
+        className="viewer-scroll"
+        ref={scrollRef}
+        onMouseMove={hover}
+        onMouseLeave={leave}
+        onClick={click}
+      >
         <div className="viewer-stage" ref={stageRef} data-mode={mode} />
       </div>
     </div>

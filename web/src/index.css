@@ -124,7 +124,7 @@ body {
   --total-scale-factor: var(--scale-factor);
 }
 
-/* ---- pdf.js text layer (selectable) ----
+/* ---- pdf.js text layer ----
    The .textLayer rules of pdf.js's own pdf_viewer.css and nothing else from that
    file: it also styles a viewer UI whose class names (.dialog, .sidebar) this app
    uses differently. pdf.js places each span by page percentages and sizes it
@@ -146,6 +146,8 @@ body {
   --min-font-size: 1;
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
   --min-font-size-inv: calc(1 / var(--min-font-size));
+  /* the reader points at the page below it: a passage or a figure is clicked, not dragged */
+  pointer-events: none;
 }
 
 .textLayer :is(span, br) {
@@ -1035,6 +1037,21 @@ body {
   background: rgba(96, 165, 250, 0.38);
 }
 
+/* ---- What the pointer rests on: a paragraph, a figure, a table ---- */
+
+.viewer-page {
+  cursor: pointer; /* what the pointer rests on is outlined; a click keeps it */
+}
+
+.hover-box {
+  position: absolute;
+  z-index: 2; /* over the text layer */
+  pointer-events: none;
+  border: 1.5px solid rgba(37, 99, 235, 0.85);
+  border-radius: 3px;
+  background: rgba(59, 130, 246, 0.12);
+}
+
 @keyframes highlight-flash {
   0%,
   100% {
@@ -1137,135 +1154,89 @@ body {
   color: #666;
 }
 
-/* one card per note, a gap between them: where a note ends is plain to see */
-.note-list {
-  list-style: none;
-  margin: 0;
-  padding: 10px;
+/* the capture card's agent actions: below saving, apart from it */
+.capture-agent {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed #2a2a2a;
 }
 
-.note {
-  position: relative;
-  background: #161616;
-  border: 1px solid #2c2c2c;
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.note-open {
-  display: block;
-  width: 100%;
-  padding: 12px 34px 10px 12px;
-  background: none;
-  border: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.note-open:hover {
-  background: #181818;
-}
-
-.note-open:focus-visible {
-  outline: 2px solid #999;
-  outline-offset: -2px;
-}
-
-.note-head {
-  display: block;
+.capture-agent-label {
+  flex-basis: 100%;
   font-size: 11px;
-  letter-spacing: 0.1em;
-  color: #888;
+  color: #666;
 }
 
-.note-quote,
-.note-thought {
+/* an answer kept as a card, under its note or on its own */
+.answer {
+  padding: 0 12px 10px;
+}
+
+.answer-head {
+  position: relative;
   display: block;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* a long quote or thought: three lines, then the reader's choice to see it all */
-.clamp {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-/* the quote is the note; the thought comes second */
-.note-quote {
-  font-size: 15px;
-  line-height: 1.4;
-  color: #eee;
-}
-
-.note-thought {
-  margin-top: 6px;
-  font-size: 13px;
-  line-height: 1.45;
+  padding: 8px 34px 6px 0;
+  font-size: 12px;
   color: #999;
 }
 
-.note-more {
-  margin-top: 4px;
-  padding: 2px 0 0;
-  background: none;
-  border: none;
-  color: #888;
-  font: inherit;
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.answer-kind {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  color: #6a8fb5;
+}
+
+.answer-question {
+  display: block;
+  color: #bbb;
+}
+
+.note-open-page {
+  padding-bottom: 4px;
   cursor: pointer;
 }
 
-.note-more:hover {
-  color: #ddd;
+/* the end of an answer in the agent log: what can be done with it */
+.agent-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px 0 6px;
+  border-bottom: 1px solid #2a2a2a;
 }
 
-/* one clear action, across the foot of the note */
-.note-ask {
+.agent-foot .btn {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.agent-kept {
+  font-size: 12px;
+  color: #7a9;
+}
+
+/* math: a long display equation scrolls inside the narrow panel */
+.agent-md .katex-display {
+  margin: 0 0 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}
+
+.agent-md .katex {
+  font-size: 1.05em;
+}
+
+/* an equation in movement: the plot is drawn in a sandboxed frame (motion-frame/) */
+.motion-frame {
   display: block;
   width: 100%;
-  padding: 9px 12px;
-  background: none;
-  border: none;
-  border-top: 1px solid #222;
-  color: #ccc;
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.note-ask:hover {
-  background: #1f1f1f;
-  color: #eee;
-}
-
-.note-remove {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 24px;
-  height: 24px;
-  border: none;
-  border-radius: 50%;
-  background: none;
-  color: #777;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.note-remove:hover,
-.note-remove:focus-visible {
-  color: #eee;
-  background: #242424;
+  height: 260px; /* until the frame says how tall it is */
+  margin: 4px 0 8px;
+  border: 1px solid #2c2c2c;
+  border-radius: 6px;
+  background: #141414;
 }

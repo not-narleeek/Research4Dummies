@@ -2,27 +2,45 @@
 
 import json
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from .. import library
+from .. import library, motion
 from ..reader_state import reader_state
-from ..runtime import AgentRuntime, Conversation, message_with_notes
+from ..runtime import AgentRuntime, Conversation, image_block, message_with_notes
 from ..secrets import KeychainUnavailable
 from ..tools import default_registry
 from . import providers
 
 router = APIRouter(prefix="/api/agent")
 
-# the single local session's conversation: in memory for the server's lifetime
-conversation = Conversation()
+# the conversation of each open book, in memory for the server's lifetime: one book's
+# talk does not leak into another's, and none of it is kept past a restart
+conversations: dict[str, Conversation] = {}
+
+
+def conversation_of(book_id: str | None) -> Conversation:
+    return conversations.setdefault(book_id or "", Conversation())
 
 
 class ChatIn(BaseModel):
     message: str
     notes: list[str] = []  # ids of the saved notes the message refers to as @No.n
+    book: str | None = None  # the open book, whose pages the agent can read
+
+
+class ResetIn(BaseModel):
+    book: str | None = None
+
+
+class AnswerIn(BaseModel):
+    book: str  # the open book: the answer is kept beside its PDF
+    question: str
+    answer: str
+    notes: list[str] = []  # the notes the question referred to; its page and passage are the first's
+    motion: dict | None = None  # the equation-in-movement plot the answer showed, as its spec
 
 
 def sse_event(event: dict) -> str:
@@ -38,16 +56,19 @@ async def chat(body: ChatIn) -> StreamingResponse:
             problem = "No provider connected. Connect one in Settings." if connector is None else ""
         except (KeychainUnavailable, providers.ProviderError) as exc:
             connector, problem = None, str(exc)
+        book = library.get_book(body.book) if body.book else None
         if connector is None:
             yield sse_event({"type": "error", "message": problem})
             yield sse_event({"type": "done", "stop_reason": "no_provider"})
             return
         # The notes the message refers to travel with it (reading cards stays off the event loop).
+        # The figures of the referred notes are cropped from their pages for the model to see.
         notes = await run_in_threadpool(library.referenced_notes, body.notes)
-        message = message_with_notes(body.message, notes) if body.notes else body.message
-        runtime = AgentRuntime(connector, default_registry(reader_state), conversation)
+        images, uncaptured = await run_in_threadpool(figures, notes)
+        message = message_with_notes(body.message, notes, uncaptured) if body.notes else body.message
+        runtime = AgentRuntime(connector, default_registry(reader_state, book), conversation_of(body.book))
         failed = False
-        async for event in runtime.run(message):
+        async for event in runtime.run(message, images):
             if event["type"] == "error":
                 failed = True
                 if event.get("code") == "auth_failed":
@@ -59,8 +80,52 @@ async def chat(body: ChatIn) -> StreamingResponse:
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
+def figures(notes: list[dict]) -> tuple[list[dict], frozenset[str]]:
+    """The figures the referred notes captured, as image blocks cropped from their
+    pages, and the ids of those whose image could not be made. A message without
+    figures sends no image: a model with no vision is not sent one."""
+    images = []
+    uncaptured = set()
+    for note in notes:
+        if not note["figure"]:
+            continue
+        png = library.figure_crop(note)
+        if png is None:
+            uncaptured.add(note["id"])
+        else:
+            images.append(image_block(png))
+    return images, frozenset(uncaptured)
+
+
 @router.post("/reset")
-def reset() -> dict:
-    """Forget the conversation: the next message starts a new one."""
-    conversation.reset()
+def reset(body: ResetIn) -> dict:
+    """Forget a book's conversation: the next message starts a new one."""
+    conversation_of(body.book).reset()
     return {"ok": True}
+
+
+@router.post("/answers", status_code=201)
+def save_answer(body: AnswerIn) -> dict:
+    """Keep an answer as a card: beside the PDF of the book its notes are from, on the
+    page of the first note it refers to (else the page the reader is on)."""
+    book = library.get_book(body.book)
+    if book is None:
+        raise HTTPException(404, f"Unknown book: {body.book}")
+    if not body.question.strip() or not body.answer.strip():
+        raise HTTPException(422, "An answer is kept with its question; both are empty.")
+    try:
+        problem = motion.check_spec(body.motion) if body.motion is not None else None
+        if problem:
+            raise HTTPException(422, problem)
+        return library.add_answer(
+            book, library.referenced_notes(body.notes), body.question, body.answer,
+            reader_state.get().get("page") or 1, body.motion,
+        )
+    except OSError as exc:
+        raise HTTPException(500, f"The answer could not be written beside the PDF: {exc}") from exc
+
+
+@router.delete("/answers/{answer_id}", status_code=204)
+def remove_answer(answer_id: str) -> None:
+    if not library.remove_answer(answer_id):
+        raise HTTPException(404, f"Unknown answer: {answer_id}")

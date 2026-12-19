@@ -165,3 +165,25 @@ async def test_anthropic_stream_becomes_neutral_events(monkeypatch):
         {"type": "tool_call", "id": "tu_1", "name": "get_reader_state", "input": {"page": 3}},
         {"type": "message_end", "stop_reason": "tool_use"},
     ]
+
+
+def test_an_image_the_reader_referred_to_reaches_both_providers():
+    history = [user_message("what does this plot show?", [{"type": "image", "media_type": "image/png", "data": "AAAA"}])]
+    assert to_anthropic_messages(history) == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "what does this plot show?"},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}},
+            ],
+        }
+    ]
+    assert to_openai_messages(None, history) == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "what does this plot show?"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+            ],
+        }
+    ]

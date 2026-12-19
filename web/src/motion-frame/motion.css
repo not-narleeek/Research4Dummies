@@ -1,0 +1,143 @@
+/* The equation-in-movement plot, inside its frame. The frame has no origin of its
+   own, so it carries the app's dark ground itself. */
+
+html,
+body {
+  margin: 0;
+  background: #141414;
+  color: #ddd;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+.motion {
+  margin: 0;
+  padding: 8px 10px 10px;
+  background: #141414;
+}
+
+.motion-title {
+  font-size: 12px;
+  color: #ccc;
+}
+
+.motion-expression {
+  margin: 6px 0 2px;
+  overflow-x: auto;
+  color: #ddd;
+  font-size: 13px;
+  text-align: center;
+}
+
+.motion-plot {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.motion-grid {
+  stroke: #242424;
+  stroke-width: 1;
+}
+
+.motion-axis {
+  stroke: #444;
+  stroke-width: 1;
+}
+
+.motion-tick {
+  fill: #777;
+  font-size: 10px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.motion-curve {
+  fill: none;
+  stroke: #6fb3e0;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.motion-guide {
+  stroke: #e0b76f;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.motion-dot {
+  fill: #e0b76f;
+  stroke: #141414;
+  stroke-width: 1.5;
+}
+
+.motion-readout {
+  /* over the plot's left edge, where its values are */
+  margin: 4px 0 0 44px;
+  color: #e0b76f;
+  font-size: 12px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.motion-problem {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: crimson;
+}
+
+.motion-sliders {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.motion-slider {
+  display: grid;
+  grid-template-columns: 26px 1fr;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #bbb;
+}
+
+.motion-slider input[type="range"] {
+  grid-column: 1 / -1;
+  width: 100%;
+  accent-color: #6fb3e0;
+}
+
+.motion-play {
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #444;
+  border-radius: 4px;
+  background: #1f1f1f;
+  color: #e0b76f;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.motion-play[aria-pressed="true"] {
+  background: #333;
+}
+
+.motion-label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.motion-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.motion-label output {
+  flex: none;
+  color: #e0b76f;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}

@@ -1,7 +1,9 @@
 """AgentRuntime: provider-agnostic tool loop streaming SSE events."""
 
+import base64
 import logging
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -10,10 +12,18 @@ MAX_HISTORY = 40  # neutral messages kept across turns, tool exchanges included
 AUTH_FAILED_MESSAGE = (
     "The active provider rejected its stored credentials (HTTP 401). Reconnect it in Settings."
 )
+# how the agent answers: read once, beside this module, so it can be edited without code
+SYSTEM_GUIDE = Path(__file__).with_name("agent-guide.md").read_text()
 
 
-def user_message(text: str) -> dict:
-    return {"role": "user", "content": [{"type": "text", "text": text}]}
+def user_message(text: str, images: list[dict] | None = None) -> dict:
+    """A message of the reader, with the figures it refers to as images:
+    `{"type": "image", "media_type": "image/png", "data": <base64>}`."""
+    return {"role": "user", "content": [{"type": "text", "text": text}, *(images or [])]}
+
+
+def image_block(png: bytes) -> dict:
+    return {"type": "image", "media_type": "image/png", "data": base64.b64encode(png).decode("ascii")}
 
 
 def build_connector(provider_cfg: dict, secret: str | None = None):
@@ -44,13 +54,15 @@ NOTES_HEADER = (
     " asks, a question on it included; otherwise the notes are the context of the message."
 )
 NO_NOTES = "The message refers to notes the reader saved as @No.n, but none of them exists any more."
+FIGURES_MESSAGE = "The figures of the page you just read, in reading order."
 
 
-def message_with_notes(message: str, notes: list[dict]) -> str:
+def message_with_notes(message: str, notes: list[dict], uncaptured: frozenset[str] = frozenset()) -> str:
     """The reader's message, then the saved notes it refers to as @No.n.
 
     A note is the passage the reader captured and their own note on it, as its card
-    reads now; the model answers in the context of the notes referred to.
+    reads now; the model answers in the context of the notes referred to. A figure's
+    image follows the message, unless its id is in `uncaptured`: then it says so.
     """
     lines = [message, "", NOTES_HEADER if notes else NO_NOTES]
     for note in notes:
@@ -61,11 +73,25 @@ def message_with_notes(message: str, notes: list[dict]) -> str:
         ]
         if note["thought"]:
             lines.append(f"Reader's note: {note['thought']}")
+        if note["figure"]:
+            lines.append(FIGURE_UNAVAILABLE if note["id"] in uncaptured else FIGURE_NOTE)
     return "\n".join(lines)
 
 
+FIGURE_NOTE = (
+    "This note captures a figure (a graph, table, diagram or image), and the figure is"
+    " attached to this message as an image of that part of the page; the quote is only"
+    " the text inside it."
+)
+FIGURE_UNAVAILABLE = (
+    "This note captures a figure (a graph, table, diagram or image), which is quoted only"
+    " by the text inside it: its image could not be made."
+)
+
+
 def _is_plain_user(message: dict) -> bool:
-    return message["role"] == "user" and all(b["type"] == "text" for b in message["content"])
+    """A message of the reader, as opposed to one carrying a tool's results."""
+    return message["role"] == "user" and all(b["type"] in ("text", "image") for b in message["content"])
 
 
 class Conversation:
@@ -89,20 +115,28 @@ class Conversation:
 
 
 class AgentRuntime:
-    def __init__(self, connector, registry, conversation: Conversation | None = None):
+    def __init__(
+        self,
+        connector,
+        registry,
+        conversation: Conversation | None = None,
+        system: str | None = SYSTEM_GUIDE,
+    ):
         self.connector = connector
         self.registry = registry
         self.conversation = conversation if conversation is not None else Conversation()
+        self.system = system
 
-    async def run(self, message: str) -> AsyncIterator[dict]:
+    async def run(self, message: str, images: list[dict] | None = None) -> AsyncIterator[dict]:
         """Yields SSE-ready events: text_delta | tool_call | tool_result | done | error.
 
         A finished exchange (user message through final answer) stays in the
         conversation for the next turn; a failed or cut-off one is dropped.
         """
+        read = getattr(self.registry, "images", None)  # figures the tools read this exchange
         messages = self.conversation.messages
         start = len(messages)
-        messages.append(user_message(message))
+        messages.append(user_message(message, images))
         tools = self.registry.specs()
         kept = False
         try:
@@ -110,7 +144,7 @@ class AgentRuntime:
                 tool_uses: list[dict] = []
                 reply: list[str] = []
                 stop_reason = "end_turn"
-                async for event in self.connector.stream(messages, tools, None):
+                async for event in self.connector.stream(messages, tools, self.system):
                     if event["type"] == "tool_call":
                         tool_uses.append(event)
                         yield event
@@ -150,6 +184,10 @@ class AgentRuntime:
                         }
                     )
                 messages.append({"role": "user", "content": results})
+                if read:
+                    # a tool's result is text, so the figures it read follow as their own message
+                    messages.append(user_message(FIGURES_MESSAGE, list(read)))
+                    read.clear()
             yield {"type": "error", "message": "Exceeded max agent iterations"}
             yield {"type": "done", "stop_reason": "max_iterations"}
         except Exception as exc:

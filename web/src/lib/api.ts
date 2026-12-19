@@ -1,5 +1,7 @@
 // Typed helpers for the app's API. No router, no extra layers.
 
+import type { MotionSpec } from "./motion";
+
 export type Book = {
   id: string;
   title: string;
@@ -18,7 +20,25 @@ export type Book = {
 
 export type CoverStyle = "page1" | "art";
 
-export type ExportedNotes = { path: string; file: string; notes: number };
+export type ExportedNotes = { path: string; file: string; notes: number; answers: number };
+
+/** An answer the reader kept from the agent, as a card beside the PDF. It hangs on
+ * the note it was about (`note`: that note's number), or on none. */
+export type { MotionSpec, MotionSymbol } from "./motion";
+
+/** An answer the reader kept from the agent, as a card beside the PDF. It hangs on
+ * the note it was about (`note`: that note's number), or on none. */
+export type Answer = {
+  id: string;
+  page: number;
+  number: number; // its card's number
+  question: string;
+  answer: string; // markdown, as the agent gave it
+  note: number | null;
+  motion?: MotionSpec | null; // the equation-in-movement plot it showed, as its spec
+  created_at: string; // ISO-8601 UTC
+  card: string;
+};
 
 const SERVER_DOWN =
   "The app server is not responding. Check that it is running on localhost:8110, then try again: what is open here stays as it is.";
@@ -33,13 +53,25 @@ export type Highlight = {
   quads: Quad[]; // one per text line
   quote: string;
   thought: string;
+  figure: boolean; // the note captures a figure; its quote is the text inside it
   number: number; // its card's number, shown as NO. n
   created_at: string; // ISO-8601 UTC
   card: string; // the markdown card beside the PDF, relative to the sidecar folder
 };
 
-/** A selection that is waiting to be saved or cancelled. */
-export type Capture = { page: number; quads: Quad[]; quote: string };
+/** A selection that is waiting to be saved or cancelled. A figure's is one box and
+ * `figure` is set; its quote is the text inside it. */
+export type Capture = { page: number; quads: Quad[]; quote: string; figure?: boolean };
+
+/** A run of text (one box per line) or a figure the reader can hover and click. */
+export type PageBlock = {
+  kind: "text" | "figure";
+  bbox: Quad; // in PDF points from the top-left of the unrotated page
+  lines: Quad[];
+  text: string;
+};
+
+export type PageBlocks = { page: number; width: number; height: number; blocks: PageBlock[] };
 
 export type FolderEntry = { name: string; path: string; kind: "dir" | "pdf" };
 
@@ -146,6 +178,9 @@ export const saveHighlight = (id: string, capture: Capture, thought: string) =>
 export const removeHighlight = (id: string, highlightId: string) =>
   send<void>("DELETE", `/api/books/${id}/highlights/${highlightId}`);
 
+export const fetchPageBlocks = (id: string, page: number) =>
+  getJson<PageBlocks>(`/api/books/${id}/pages/${page}/blocks`);
+
 /** Write the book's notes into one `<title>.notes.md` beside its PDF. */
 export const exportNotes = (id: string) =>
   postJson<ExportedNotes>(`/api/books/${id}/notes.md`, {});
@@ -180,8 +215,20 @@ export const fetchOAuthStatus = () => getJson<OAuthStatus>("/api/providers/oauth
 export const disconnectProviders = () =>
   postJson<void>("/api/providers/disconnect", {});
 
-export const resetConversation = () =>
-  postJson<{ ok: boolean }>("/api/agent/reset", {});
+/** Forget a book's conversation: the next message starts a new one. */
+export const resetConversation = (bookId: string) =>
+  postJson<{ ok: boolean }>("/api/agent/reset", { book: bookId });
+
+export const fetchAnswers = (bookId: string) => getJson<Answer[]>(`/api/books/${bookId}/answers`);
+
+/** Keep an answer as a card beside the PDF: on the page of the first note it refers to. */
+export const saveAnswer = (
+  bookId: string,
+  kept: { question: string; answer: string; notes: string[]; motion?: MotionSpec },
+) => postJson<Answer>("/api/agent/answers", { book: bookId, ...kept });
+
+export const removeAnswer = (answerId: string) =>
+  send<void>("DELETE", `/api/agent/answers/${answerId}`);
 
 export type AgentEvent =
   | { type: "text_delta"; text: string }
@@ -198,12 +245,13 @@ export async function agentChat(
   message: string,
   notes: string[], // ids of the saved notes the message refers to as @No.n; they travel with it
   onEvent: (event: AgentEvent) => void,
+  bookId?: string, // the open book, whose pages the agent can read
   signal?: AbortSignal,
 ): Promise<void> {
   const res = await fetch("/api/agent/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message, notes }),
+    body: JSON.stringify({ message, notes, book: bookId }),
     signal,
   });
 

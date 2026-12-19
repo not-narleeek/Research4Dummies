@@ -29,15 +29,29 @@ CREATE TABLE IF NOT EXISTS books (
     last_read_at TEXT,
     last_page    INTEGER
 );
+CREATE TABLE IF NOT EXISTS answers (
+    id          TEXT PRIMARY KEY,
+    book_id     TEXT NOT NULL,
+    page        INTEGER NOT NULL,
+    card        TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    note_id     TEXT  -- the note the answer hangs on; NULL when it was about none
+);
 CREATE TABLE IF NOT EXISTS highlights (
     id          TEXT PRIMARY KEY,
     book_id     TEXT NOT NULL,
     page        INTEGER NOT NULL,
     quads       TEXT NOT NULL,
     card        TEXT NOT NULL,
-    created_at  TEXT NOT NULL
-)
+    created_at  TEXT NOT NULL,
+    figure      INTEGER NOT NULL DEFAULT 0
+);
 """
+
+# libraries made before notes could capture figures: their notes are all of text
+MIGRATIONS = {"figure": "ALTER TABLE highlights ADD COLUMN figure INTEGER NOT NULL DEFAULT 0"}
+
+FIGURE_QUOTE = "[Figure]"  # the quote of a figure that holds no text
 
 # most recently read first; never-read books alphabetically underneath those
 LIST_ORDER = "last_read_at IS NULL, last_read_at DESC, title COLLATE NOCASE"
@@ -54,6 +68,10 @@ def _db() -> Iterator[sqlite3.Connection]:
     con = sqlite3.connect(config_store.DATA_DIR / "library.db", timeout=10)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    columns = {row[1] for row in con.execute("PRAGMA table_info(highlights)")}
+    for column, statement in MIGRATIONS.items():
+        if column not in columns:
+            con.execute(statement)
     try:
         with con:
             yield con
@@ -85,15 +103,18 @@ def export_notes(book: dict) -> dict | None:
     no notes.
     """
     notes = sorted(list_highlights(book), key=lambda note: (note["page"], note["number"]))
-    if not notes:
+    answers = list_answers(book)
+    if not notes and not answers:
         return None
     path = notes_path(book)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        sidecars.render_notes(book["title"], book["author"], notes, exported=_now()[:10]),
+        sidecars.render_notes(
+            book["title"], book["author"], notes, exported=_now()[:10], answers=answers
+        ),
         encoding="utf-8",
     )
-    return {"path": str(path), "file": path.name, "notes": len(notes)}
+    return {"path": str(path), "file": path.name, "notes": len(notes), "answers": len(answers)}
 
 
 def _book(row: sqlite3.Row) -> dict:
@@ -202,7 +223,7 @@ def remove_book(book_id: str) -> bool:
     The note cards beside the PDF stay: they are the reader's notes, not the library's.
     """
     with _db() as con:
-        con.execute("DELETE FROM highlights WHERE book_id = ?", (book_id,))
+        con.execute("DELETE FROM answers WHERE book_id = ?", (book_id,))
         cur = con.execute("DELETE FROM books WHERE id = ?", (book_id,))
     cover_path(book_id).unlink(missing_ok=True)
     cover_path(book_id, "art").unlink(missing_ok=True)
@@ -219,6 +240,7 @@ def _highlight(row: sqlite3.Row, card: dict) -> dict:
         "number": card["number"],
         "quote": card["quote"],
         "thought": card["thought"],
+        "figure": bool(row["figure"]),
     }
 
 
@@ -257,10 +279,12 @@ def referenced_notes(highlight_ids: list[str]) -> list[dict]:
         }
         book_ids = list({row["book_id"] for row in rows.values()})
         marks = ",".join("?" * len(book_ids))
-        titles = {
-            row["id"]: row["title"]
-            for row in con.execute(f"SELECT id, title FROM books WHERE id IN ({marks})", book_ids)
+        books = {
+            row["id"]: (row["title"], row["path"])
+            for row in con.execute(f"SELECT id, title, path FROM books WHERE id IN ({marks})", book_ids)
         }
+    titles = {book_id: title for book_id, (title, _) in books.items()}
+    paths = {book_id: path for book_id, (_, path) in books.items()}
     notes = []
     for highlight_id in ids:
         row = rows.get(highlight_id)
@@ -268,14 +292,38 @@ def referenced_notes(highlight_ids: list[str]) -> list[dict]:
             continue
         card = sidecars.read_card(Path(row["card"]))
         if card is not None:
-            notes.append({**_highlight(row, card), "book_title": titles.get(row["book_id"], "")})
+            notes.append(
+                {
+                    **_highlight(row, card),
+                    "book_title": titles.get(row["book_id"], ""),
+                    "book_path": paths.get(row["book_id"], ""),
+                }
+            )
     return notes
 
 
+def figure_crop(note: dict) -> bytes | None:
+    """The figure a note captured, cropped from its page as it is displayed; None
+    when it cannot be rendered."""
+    left = min(q[0] for q in note["quads"])
+    top = min(q[1] for q in note["quads"])
+    rect = (
+        left,
+        top,
+        max(q[0] + q[2] for q in note["quads"]) - left,
+        max(q[1] + q[3] for q in note["quads"]) - top,
+    )
+    return pdfs.crop_region(Path(note["book_path"]), note["page"], rect)
+
+
 def add_highlight(
-    book: dict, page: int, quads: list[list[float]], quote: str, thought: str
+    book: dict, page: int, quads: list[list[float]], quote: str, thought: str, figure: bool = False
 ) -> dict:
-    """Save a captured passage: its note as a card beside the PDF, its anchor in SQLite."""
+    """Save a captured passage: its note as a card beside the PDF, its anchor in SQLite.
+
+    A figure's note (a graph, table, diagram or image) keeps the text inside the
+    figure as its quote; the box it fills is its anchor.
+    """
     cards = sidecars.cards_dir(Path(book["path"]))
     cards.mkdir(parents=True, exist_ok=True)
     number = sidecars.next_card_number(cards)
@@ -287,9 +335,9 @@ def add_highlight(
     highlight_id = uuid.uuid4().hex
     with _db() as con:
         con.execute(
-            "INSERT INTO highlights (id, book_id, page, quads, card, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (highlight_id, book["id"], page, json.dumps(quads), str(card_path), created),
+            "INSERT INTO highlights (id, book_id, page, quads, card, created_at, figure)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (highlight_id, book["id"], page, json.dumps(quads), str(card_path), created, int(figure)),
         )
     return {
         "id": highlight_id,
@@ -300,7 +348,91 @@ def add_highlight(
         "number": number,
         "quote": quote,
         "thought": thought,
+        "figure": figure,
     }
+
+
+def _answer(row: sqlite3.Row, book: dict) -> dict | None:
+    card = sidecars.read_card(Path(row["card"]))
+    if card is None or card.get("answer") is None:  # gone by hand, or not an answer's card
+        return None
+    note = None
+    if row["note_id"]:
+        with _db() as con:
+            hit = con.execute("SELECT card FROM highlights WHERE id = ?", (row["note_id"],)).fetchone()
+        note_card = sidecars.read_card(Path(hit["card"])) if hit else None
+        note = note_card["number"] if note_card else None
+    return {
+        "id": row["id"],
+        "book_id": row["book_id"],
+        "page": card["page"],
+        "number": card["number"],
+        "question": card["question"],
+        "answer": card["answer"],
+        "note": note,
+        "motion": card.get("motion"),
+        "card": f"cards/{Path(row['card']).name}",
+        "created_at": row["created_at"],
+    }
+
+
+def list_answers(book: dict) -> list[dict]:
+    """A book's kept answers, each with the number of the note it hangs on, or None."""
+    with _db() as con:
+        rows = con.execute(
+            "SELECT * FROM answers WHERE book_id = ? ORDER BY page, created_at", (book["id"],)
+        ).fetchall()
+    return [answer for row in rows if (answer := _answer(row, book)) is not None]
+
+
+def add_answer(
+    book: dict, notes: list[dict], question: str, answer: str, page: int, motion: dict | None = None
+) -> dict:
+    """Keep an answer as a card beside the PDF, hanging on the first note it was about.
+
+    That note's page is the answer's page; without a note it is the page given. The
+    equation-in-movement plot the answer showed, if any, is kept in the card as its spec."""
+    cards = sidecars.cards_dir(Path(book["path"]))
+    cards.mkdir(parents=True, exist_ok=True)
+    number = sidecars.next_card_number(cards)
+    created = _now()
+    card_path = cards / f"{number:04d}-{sidecars.slug(question)}.md"
+    trigger = notes[0]["number"] if notes else None
+    sidecars.write_answer_card(
+        card_path, number=number, page=notes[0]["page"] if notes else page, question=question,
+        answer=answer, created=created, trigger=trigger, motion=motion,
+    )
+    answer_id = uuid.uuid4().hex
+    with _db() as con:
+        con.execute(
+            "INSERT INTO answers (id, book_id, page, card, created_at, note_id)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (answer_id, book["id"], notes[0]["page"] if notes else page, str(card_path), created,
+             notes[0]["id"] if notes else None),
+        )
+    return {
+        "id": answer_id,
+        "book_id": book["id"],
+        "page": notes[0]["page"] if notes else page,
+        "number": number,
+        "question": question.strip(),
+        "answer": answer.strip(),
+        "note": trigger,
+        "motion": motion,
+        "card": f"cards/{card_path.name}",
+        "created_at": created,
+    }
+
+
+def remove_answer(answer_id: str) -> bool:
+    """Forget an answer and delete its card; False when it is unknown."""
+    with _db() as con:
+        row = con.execute("SELECT card FROM answers WHERE id = ?", (answer_id,)).fetchone()
+        if row is None:
+            return False
+        con.execute("DELETE FROM answers WHERE id = ?", (answer_id,))
+    Path(row["card"]).unlink(missing_ok=True)
+    return True
 
 
 def remove_highlight(book_id: str, highlight_id: str) -> bool:
@@ -313,5 +445,6 @@ def remove_highlight(book_id: str, highlight_id: str) -> bool:
         if row is None:
             return False
         con.execute("DELETE FROM highlights WHERE id = ?", (highlight_id,))
+        con.execute("UPDATE answers SET note_id = NULL WHERE note_id = ?", (highlight_id,))
     Path(row["card"]).unlink(missing_ok=True)
     return True

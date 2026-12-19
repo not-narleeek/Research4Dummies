@@ -64,8 +64,9 @@ def isolated_app_state(monkeypatch, tmp_path):
     monkeypatch.setattr(providers, "_pending", {"state": None, "verifier": None, "detail": None})
     monkeypatch.setattr(providers, "_oauth_error", None)
     monkeypatch.setattr(providers, "_auth_failed", {})
+    monkeypatch.setattr(providers, "_connector", [])
     monkeypatch.setattr(reader_state, "_state", None)
-    agent.conversation.reset()
+    agent.conversations.clear()
     return keychain
 
 
