@@ -11,8 +11,17 @@ export type Book = {
   path: string; // where the PDF is on disk; the library never moves files
   file_url: string;
   cover_url: string;
+  // name of the exported `<title>.notes.md` beside the PDF; null until one is exported
+  notes_file: string | null;
   missing: boolean; // the file has moved or been deleted since it was registered
 };
+
+export type CoverStyle = "page1" | "art";
+
+export type ExportedNotes = { path: string; file: string; notes: number };
+
+const SERVER_DOWN =
+  "The app server is not responding. Check that it is running on localhost:8110, then try again: what is open here stays as it is.";
 
 // one box on a page: x, y, width, height in PDF points from its top-left corner
 export type Quad = [number, number, number, number];
@@ -76,14 +85,22 @@ export type OAuthStatus = {
 };
 
 async function send<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, {
-    method,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    // Nothing came back at all: the app server is down, not the request.
+    throw new Error(SERVER_DOWN);
+  }
   if (!res.ok) {
     // Error responses carry {"detail": ...}; show that rather than raw JSON.
     const text = await res.text().catch(() => "");
+    // A server error with nothing to say is the dev proxy reporting a dead server.
+    if (res.status >= 500 && text === "") throw new Error(SERVER_DOWN);
     let detail: string | null = null;
     try {
       const d = (JSON.parse(text) as { detail?: unknown } | null)?.detail;
@@ -129,6 +146,18 @@ export const saveHighlight = (id: string, capture: Capture, thought: string) =>
 export const removeHighlight = (id: string, highlightId: string) =>
   send<void>("DELETE", `/api/books/${id}/highlights/${highlightId}`);
 
+/** Write the book's notes into one `<title>.notes.md` beside its PDF. */
+export const exportNotes = (id: string) =>
+  postJson<ExportedNotes>(`/api/books/${id}/notes.md`, {});
+
+/** The link to an exported notes file (a download once it exists). */
+export const notesDownloadUrl = (id: string) => `/api/books/${id}/notes.md`;
+
+export const fetchPreferences = () => getJson<{ cover_style: CoverStyle }>("/api/preferences");
+
+export const setCoverStyle = (cover_style: CoverStyle) =>
+  send<void>("PUT", "/api/preferences", { cover_style });
+
 export const listFolder = (path?: string) =>
   getJson<FolderListing>(path ? `/api/fs?path=${encodeURIComponent(path)}` : "/api/fs");
 
@@ -167,15 +196,17 @@ export type AgentEvent =
  */
 export async function agentChat(
   message: string,
+  notes: string[], // ids of the saved notes the message refers to as @No.n; they travel with it
   onEvent: (event: AgentEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
   const res = await fetch("/api/agent/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, notes }),
     signal,
   });
+
   if (!res.ok || !res.body) throw new Error(`agent chat failed (${res.status})`);
 
   const reader = res.body.getReader();

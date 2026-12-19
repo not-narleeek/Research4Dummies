@@ -61,8 +61,39 @@ def _db() -> Iterator[sqlite3.Connection]:
         con.close()
 
 
-def cover_path(book_id: str) -> Path:
-    return config_store.DATA_DIR / "covers" / f"{book_id}.png"
+def cover_path(book_id: str, style: str = "page1") -> Path:
+    """A book's cached page-1 cover, or its art cover (`style="art"`)."""
+    return config_store.DATA_DIR / "covers" / f"{book_id}{'' if style == 'page1' else '.art'}.png"
+
+
+def notes_path(book: dict) -> Path:
+    """Where a book's notes are exported to (`<title>.notes.md` beside the PDF)."""
+    return sidecars.notes_path(Path(book["path"]), book["title"])
+
+
+def _with_notes_file(book: dict) -> dict:
+    """The book with the name of its exported notes file, when there is one."""
+    exported = notes_path(book)
+    book["notes_file"] = exported.name if exported.is_file() else None
+    return book
+
+
+def export_notes(book: dict) -> dict | None:
+    """Write the book's notes into one notes file beside the PDF, in reading order.
+
+    Returns the file's path and how many notes went into it; None when the book has
+    no notes.
+    """
+    notes = sorted(list_highlights(book), key=lambda note: (note["page"], note["number"]))
+    if not notes:
+        return None
+    path = notes_path(book)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        sidecars.render_notes(book["title"], book["author"], notes, exported=_now()[:10]),
+        encoding="utf-8",
+    )
+    return {"path": str(path), "file": path.name, "notes": len(notes)}
 
 
 def _book(row: sqlite3.Row) -> dict:
@@ -84,19 +115,19 @@ def _book(row: sqlite3.Row) -> dict:
 def list_books() -> list[dict]:
     with _db() as con:
         rows = con.execute(f"SELECT * FROM books ORDER BY {LIST_ORDER}").fetchall()
-    return [_book(row) for row in rows]
+    return [_with_notes_file(_book(row)) for row in rows]
 
 
 def get_book(book_id: str) -> dict | None:
     with _db() as con:
         row = con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
-    return _book(row) if row else None
+    return _with_notes_file(_book(row)) if row else None
 
 
 def book_by_path(path: Path) -> dict | None:
     with _db() as con:
         row = con.execute("SELECT * FROM books WHERE path = ?", (str(path),)).fetchone()
-    return _book(row) if row else None
+    return _with_notes_file(_book(row)) if row else None
 
 
 def current_book() -> dict | None:
@@ -106,7 +137,7 @@ def current_book() -> dict | None:
             "SELECT * FROM books WHERE last_read_at IS NOT NULL"
             " ORDER BY last_read_at DESC LIMIT 1"
         ).fetchone()
-    return _book(row) if row else None
+    return _with_notes_file(_book(row)) if row else None
 
 
 def add_book(path: Path) -> dict | None:
@@ -174,6 +205,7 @@ def remove_book(book_id: str) -> bool:
         con.execute("DELETE FROM highlights WHERE book_id = ?", (book_id,))
         cur = con.execute("DELETE FROM books WHERE id = ?", (book_id,))
     cover_path(book_id).unlink(missing_ok=True)
+    cover_path(book_id, "art").unlink(missing_ok=True)
     return cur.rowcount > 0
 
 
@@ -203,6 +235,41 @@ def list_highlights(book: dict) -> list[dict]:
         if card is not None:  # a card the reader deleted by hand has nothing left to show
             highlights.append(_highlight(row, card))
     return highlights
+
+
+def referenced_notes(highlight_ids: list[str]) -> list[dict]:
+    """The saved notes with these highlight ids, in the order given, each with its
+    book's title under `book_title`.
+
+    Each note is read from its card as it is now; an unknown id, or a card the
+    reader deleted by hand, yields nothing for that id.
+    """
+    ids = list(dict.fromkeys(highlight_ids))
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    with _db() as con:
+        rows = {
+            row["id"]: row
+            for row in con.execute(
+                f"SELECT * FROM highlights WHERE id IN ({marks})", ids
+            ).fetchall()
+        }
+        book_ids = list({row["book_id"] for row in rows.values()})
+        marks = ",".join("?" * len(book_ids))
+        titles = {
+            row["id"]: row["title"]
+            for row in con.execute(f"SELECT id, title FROM books WHERE id IN ({marks})", book_ids)
+        }
+    notes = []
+    for highlight_id in ids:
+        row = rows.get(highlight_id)
+        if row is None:
+            continue
+        card = sidecars.read_card(Path(row["card"]))
+        if card is not None:
+            notes.append({**_highlight(row, card), "book_title": titles.get(row["book_id"], "")})
+    return notes
 
 
 def add_highlight(

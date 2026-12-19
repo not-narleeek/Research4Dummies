@@ -20,9 +20,9 @@ END = {"type": "message_end", "stop_reason": "end_turn"}
 ANSWER_TURN = [{"type": "text_delta", "text": "Page "}, {"type": "text_delta", "text": "3."}, END]
 
 
-def chat(message: str) -> list[dict]:
+def chat(message: str, **fields) -> list[dict]:
     """POST one message to the agent and return the SSE events it streamed back."""
-    with client.stream("POST", "/api/agent/chat", json={"message": message}) as response:
+    with client.stream("POST", "/api/agent/chat", json={"message": message, **fields}) as response:
         body = "".join(response.iter_text())
     assert response.status_code == 200
     return [json.loads(line[5:]) for line in body.splitlines() if line.startswith("data:")]
@@ -150,3 +150,51 @@ def test_rejected_credentials_are_reported_and_mark_the_provider(isolated_app_st
     use_connector(monkeypatch, ANSWER_TURN)
     assert chat("hi again")[-1]["type"] == "done"
     assert api_key_row()["connected"] is True
+
+
+def capture(book: dict, **fields) -> dict:
+    """A note saved on page 1 of `book`: the highlight the endpoint created."""
+    body = {"page": 1, "quads": [[72.0, 100.5, 120.0, 11.0]], "quote": "Zygote", "thought": ""}
+    resp = client.post(f"/api/books/{book['id']}/highlights", json={**body, **fields})
+    assert resp.status_code == 201
+    return resp.json()
+
+
+def test_the_notes_a_message_refers_to_travel_with_it(folder, make_pdf, import_folder, monkeypatch):
+    make_pdf(folder / "book.pdf", title="Book", pages=5)
+    book = import_folder(folder)["added"][0]
+    first = capture(book, page=2, quote="MORPHOGENESIS", thought="what does this mean?")
+    second = capture(book, quote="Zygote")
+    # the card is the note: an edit there is what the agent is given
+    card = folder / "book.r4d" / second["card"]
+    card.write_text(card.read_text().replace("Zygote", "Zygote, the fertilised egg"))
+
+    connector = use_connector(monkeypatch, ANSWER_TURN)
+    assert chat("what links @No.2 and @No.1?", notes=[second["id"], first["id"], "gone"])[-1] == {
+        "type": "done",
+        "stop_reason": "end_turn",
+    }
+
+    sent = connector.calls[0][0]
+    assert sent["role"] == "user" and [b["type"] for b in sent["content"]] == ["text"]
+    text = sent["content"][0]["text"]
+    assert text.startswith("what links @No.2 and @No.1?\n\nThe message refers to notes")
+    assert "a question on it included; otherwise the notes are the context of the message." in text
+    # in the order referred to, as the cards read now, and without the note that is gone
+    assert text.index("@No.2 · p. 1 · Book\n> Zygote, the fertilised egg") < text.index(
+        "@No.1 · p. 2 · Book\n> MORPHOGENESIS\nReader's note: what does this mean?"
+    )
+    assert "gone" not in text
+
+    # the notes stay in the conversation, so a follow-up is still answered in their context
+    chat("and which came first?")
+    assert connector.calls[1][0] == sent
+    assert connector.calls[1][-1] == user_message("and which came first?")
+
+
+def test_a_reference_to_a_note_that_is_gone_says_so(isolated_app_state, monkeypatch):
+    connector = use_connector(monkeypatch, ANSWER_TURN)
+    chat("what is @No.9?", notes=["gone"])
+    text = connector.calls[0][0]["content"][0]["text"]
+    assert text.startswith("what is @No.9?\n\n")
+    assert "none of them exists any more" in text

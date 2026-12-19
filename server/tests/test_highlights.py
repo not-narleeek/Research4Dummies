@@ -1,7 +1,9 @@
-"""Saved highlights: a note card beside the PDF, its anchor in SQLite. Synthetic PDFs."""
+"""Saved highlights: a note card beside the PDF, its anchor in SQLite, the notes file
+they export to. Synthetic PDFs."""
 
 from fastapi.testclient import TestClient
 
+from app import library
 from app.main import app
 
 client = TestClient(app)
@@ -110,3 +112,47 @@ def test_removing_a_book_forgets_its_anchors_but_keeps_the_note_cards(folder, ma
     again = import_folder(folder)["added"][0]
     assert capture(again).json()["number"] == 2
     assert card.read_text().startswith("---\nid: 1\n")
+
+
+def test_notes_are_exported_into_one_file_beside_the_pdf(
+    folder, make_pdf, import_folder, monkeypatch
+):
+    title = "Flocks, Herds, and Schools: A Distributed Behavioral Model"
+    make_pdf(folder / "book.pdf", title=title, author="Craig W. Reynolds", pages=5)
+    book = import_folder(folder)["added"][0]
+    notes_file = folder / "book.r4d" / "flocks-herds-and-schools-a-distributed-behavioral-model.notes.md"
+    monkeypatch.setattr(library, "_now", lambda: "2026-12-19T10:00:00.000000Z")
+
+    # nothing to export yet, and nothing to download
+    assert client.post(f"/api/books/{book['id']}/notes.md").status_code == 422
+    assert client.get(f"/api/books/{book['id']}/notes.md").status_code == 404
+    assert client.get("/api/books").json()[0]["notes_file"] is None
+
+    capture(book, page=2, quote="first\nline two", thought="why?")
+    capture(book, page=2, quote="later")
+    capture(book, page=1, quote="earlier")
+
+    assert client.post(f"/api/books/{book['id']}/notes.md").json() == {
+        "path": str(notes_file),
+        "file": notes_file.name,
+        "notes": 3,
+    }
+    # reading order: by page, then by note number
+    assert notes_file.read_text() == (
+        f"# {title}\n\n*Craig W. Reynolds*\n\n3 notes · exported 2026-12-19\n\n"
+        "## No. 3 · p. 1\n\n> earlier\n\n---\n\n"
+        "## No. 1 · p. 2\n\n> first\n> line two\n\nwhy?\n\n---\n\n"
+        "## No. 2 · p. 2\n\n> later\n"
+    )
+    assert client.get("/api/books").json()[0]["notes_file"] == notes_file.name
+
+    download = client.get(f"/api/books/{book['id']}/notes.md")
+    assert download.status_code == 200
+    assert download.content == notes_file.read_bytes()
+    assert download.headers["content-disposition"] == f'attachment; filename="{notes_file.name}"'
+
+    # a note deleted afterwards leaves the file on the next export
+    gone = next(h for h in client.get(f"/api/books/{book['id']}/highlights").json() if h["quote"] == "later")
+    client.delete(f"/api/books/{book['id']}/highlights/{gone['id']}")
+    assert client.post(f"/api/books/{book['id']}/notes.md").json()["notes"] == 2
+    assert "> later" not in notes_file.read_text()

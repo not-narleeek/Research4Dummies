@@ -6,6 +6,10 @@
 A card is a user-editable document with a small front matter block. It is written
 once when the passage is captured and read back field by field; string values are
 JSON-encoded, which is also valid YAML, so quotes, colons and newlines survive.
+
+On request the cards are also rendered into one plain notes file,
+`book.r4d/<title>.notes.md`, for readers outside the app (Obsidian and the like).
+It is derived from the cards and rewritten whole on every export.
 """
 
 import json
@@ -78,3 +82,27 @@ def read_card(path: Path) -> dict | None:
     _, _, thought = body.partition("\n\n")
     card["thought"] = thought.strip()
     return card
+
+
+def notes_path(pdf_path: Path, title: str) -> Path:
+    """Where a PDF's notes are exported to: `<title>.notes.md` in its sidecar folder."""
+    words = re.findall(r"[^\W_]+", title.lower())[:8]
+    return pdf_path.with_suffix(".r4d") / f"{'-'.join(words)[:60].rstrip('-') or 'notes'}.notes.md"
+
+
+def render_notes(title: str, author: str, notes: list[dict], exported: str) -> str:
+    """The notes file: one document heading, then every note in reading order."""
+    count = len(notes)
+    lines = [f"# {title}", ""]
+    if author:
+        lines += [f"*{author}*", ""]
+    lines += [f"{count} note{'' if count == 1 else 's'} · exported {exported}", ""]
+    for index, note in enumerate(notes):
+        lines += [f"## No. {note['number']} · p. {note['page']}", ""]
+        lines += ["> " + line if line else ">" for line in note["quote"].split("\n")]
+        lines += [""]
+        if note["thought"]:
+            lines += [note["thought"], ""]
+        if index < count - 1:
+            lines += ["---", ""]
+    return "\n".join(lines).rstrip("\n") + "\n"

@@ -38,6 +38,32 @@ def assistant_message(text: str) -> dict:
     return {"role": "assistant", "content": [{"type": "text", "text": text}]}
 
 
+NOTES_HEADER = (
+    "The message refers to notes the reader saved, written @No.n: the passage they captured,"
+    " then their own note on it. A bare reference (@No.1 on its own) asks for what that note"
+    " asks, a question on it included; otherwise the notes are the context of the message."
+)
+NO_NOTES = "The message refers to notes the reader saved as @No.n, but none of them exists any more."
+
+
+def message_with_notes(message: str, notes: list[dict]) -> str:
+    """The reader's message, then the saved notes it refers to as @No.n.
+
+    A note is the passage the reader captured and their own note on it, as its card
+    reads now; the model answers in the context of the notes referred to.
+    """
+    lines = [message, "", NOTES_HEADER if notes else NO_NOTES]
+    for note in notes:
+        lines += [
+            "",
+            f"@No.{note['number']} · p. {note['page']} · {note['book_title']}",
+            *("> " + line if line else ">" for line in note["quote"].split("\n")),
+        ]
+        if note["thought"]:
+            lines.append(f"Reader's note: {note['thought']}")
+    return "\n".join(lines)
+
+
 def _is_plain_user(message: dict) -> bool:
     return message["role"] == "user" and all(b["type"] == "text" for b in message["content"])
 

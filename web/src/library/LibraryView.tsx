@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { fetchBooks, importFolder, removeBook, type Book } from "../lib/api";
+import {
+  fetchBooks,
+  fetchPreferences,
+  importFolder,
+  removeBook,
+  setCoverStyle,
+  type Book,
+  type CoverStyle,
+} from "../lib/api";
 import PathPicker from "./PathPicker";
 
 type Props = {
@@ -23,9 +31,11 @@ function timeAgo(iso: string, now: number = Date.now()): string {
   return days === 1 ? "yesterday" : days < 7 ? `${days} days ago` : iso.slice(0, 10);
 }
 
+const notes = (book: Book) => (book.notes_file ? `Notes: ${book.notes_file}` : "No notes file");
+
 /**
  * One line under the title, in the demo's shape:
- * `p. 2 of 37 · 5% · Reading now · Last read: just now · No notes file`
+ * `p. 2 of 37 · 5% · Reading now · Last read: just now · Notes: <title>.notes.md`
  * `Not started · Added 13 min ago · No notes file`
  */
 function statusLine(book: Book, readingNow: string | undefined): string {
@@ -36,11 +46,11 @@ function statusLine(book: Book, readingNow: string | undefined): string {
     return `File not found · ${when}`;
   }
   if (!book.last_read_at || !book.last_page) {
-    return `Not started · Added ${timeAgo(book.added_at)} · No notes file`;
+    return `Not started · Added ${timeAgo(book.added_at)} · ${notes(book)}`;
   }
   const percent = Math.round((book.last_page / book.page_count) * 100);
   const now = readingNow === book.id ? "Reading now · " : "";
-  return `p. ${book.last_page} of ${book.page_count} · ${percent}% · ${now}Last read: ${timeAgo(book.last_read_at)} · No notes file`;
+  return `p. ${book.last_page} of ${book.page_count} · ${percent}% · ${now}Last read: ${timeAgo(book.last_read_at)} · ${notes(book)}`;
 }
 
 export default function LibraryView({ onOpen, onBackToReading, onPickFile }: Props) {
@@ -49,6 +59,18 @@ export default function LibraryView({ onOpen, onBackToReading, onPickFile }: Pro
   const [notice, setNotice] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [picker, setPicker] = useState(false);
+  const [coverStyle, setCoverStyleState] = useState<CoverStyle>("page1");
+
+  useEffect(() => {
+    fetchPreferences()
+      .then(({ cover_style }) => setCoverStyleState(cover_style))
+      .catch(() => {});
+  }, []);
+
+  const changeCoverStyle = (style: CoverStyle) => {
+    setCoverStyleState(style);
+    void setCoverStyle(style).catch((e: unknown) => setError(errorText(e)));
+  };
 
   const load = useCallback(async () => {
     try {
@@ -118,7 +140,18 @@ export default function LibraryView({ onOpen, onBackToReading, onPickFile }: Pro
           )}
         </h1>
         <span className="library-tools">
-          <span className="library-covers mono">Covers: page 1</span>
+          <label className="library-covers mono">
+            Covers:{" "}
+            <select
+              className="library-cover-select"
+              value={coverStyle}
+              onChange={(e) => changeCoverStyle(e.target.value as CoverStyle)}
+              aria-label="Cover style"
+            >
+              <option value="page1">page 1</option>
+              <option value="art">art</option>
+            </select>
+          </label>
           <button className="btn" onClick={() => setPicker(true)} disabled={importing}>
             {importing ? "Importing…" : "Import folder…"}
           </button>
@@ -161,8 +194,10 @@ export default function LibraryView({ onOpen, onBackToReading, onPickFile }: Pro
           <ul className="book-grid">
             {books.map((book) => (
               <BookCard
-                key={book.id}
+                // a new card per cover style, so a cover that failed to load in one is retried in the other
+                key={`${book.id}:${coverStyle}`}
                 book={book}
+                coverStyle={coverStyle}
                 readingNow={readingNow}
                 onOpen={() => onOpen(book)}
                 onRemove={() => void remove(book)}
@@ -186,11 +221,13 @@ export default function LibraryView({ onOpen, onBackToReading, onPickFile }: Pro
 
 function BookCard({
   book,
+  coverStyle,
   readingNow,
   onOpen,
   onRemove,
 }: {
   book: Book;
+  coverStyle: CoverStyle;
   readingNow: string | undefined;
   onOpen: () => void;
   onRemove: () => void;
@@ -211,7 +248,7 @@ function BookCard({
             </span>
           ) : (
             <img
-              src={book.cover_url}
+              src={coverStyle === "art" ? `${book.cover_url}?style=art` : book.cover_url}
               alt=""
               loading="lazy"
               onError={() => setCoverFailed(true)}

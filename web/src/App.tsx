@@ -36,6 +36,8 @@ export default function App() {
   const [draft, setDraft] = useState<Capture | null>(null);
   const [noteError, setNoteError] = useState<string | null>(null);
   const [jump, setJump] = useState<Jump | null>(null);
+  // a note to ask the agent about: its reference, put in the agent's input
+  const [ask, setAsk] = useState<{ mention: string; nonce: number } | null>(null);
   const loadingHighlightsFor = useRef<string | null>(null);
 
   const reader = view?.kind === "reader" ? view.book : null;
@@ -86,6 +88,11 @@ export default function App() {
     const saved = await saveHighlight(reader.id, draft, thought);
     setHighlights((all) => [saved, ...all]);
     setDraft(null);
+  };
+
+  const askAbout = (highlight: Highlight) => {
+    setAsk({ mention: `@No.${highlight.number} `, nonce: Date.now() });
+    setTab("agent");
   };
 
   const deleteNote = async (highlight: Highlight) => {
@@ -149,19 +156,22 @@ export default function App() {
             <div className="sidebar-body">
               <div className="sidebar-pane" hidden={tab !== "notes"}>
                 <NotesPanel
+                  bookId={reader.id}
                   highlights={highlights}
                   draft={draft}
                   loadError={noteError}
                   onSave={saveCapture}
                   onCancel={() => setDraft(null)}
                   onDelete={deleteNote}
+                  onAsk={active ? askAbout : undefined}
                   onJump={(highlight) =>
                     setJump({ page: highlight.page, highlightId: highlight.id, nonce: Date.now() })
                   }
                 />
               </div>
               <div className="sidebar-pane" hidden={tab !== "agent"}>
-                <AgentPanel activeProvider={active} />
+                <AgentPanel activeProvider={active} highlights={highlights} ask={ask} />
+
               </div>
               {tab === "settings" && (
                 <div className="sidebar-pane">

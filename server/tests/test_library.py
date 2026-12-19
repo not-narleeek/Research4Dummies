@@ -1,7 +1,8 @@
-"""Library: folder import, metadata, covers, progress and resume, on synthetic PDFs."""
+"""Library: folder import, metadata, covers, cover modes, progress and resume, on synthetic PDFs."""
 
 import struct
 
+import pymupdf
 from fastapi.testclient import TestClient
 
 from app import config_store
@@ -154,3 +155,44 @@ def test_unknown_books_are_not_found():
     assert client.get("/api/books/nope").status_code == 404
     assert client.get("/api/books/nope/file").status_code == 404
     assert client.put("/api/books/nope/progress", json={"page": 1}).status_code == 404
+
+
+def test_art_covers_are_typographic_and_cached_apart_from_page_1(folder, make_pdf, import_folder):
+    make_pdf(folder / "book.pdf", title="Flocks, Herds, and Schools", author="Craig W. Reynolds")
+    book = import_folder(folder)["added"][0]
+    page1 = client.get(book["cover_url"]).content
+    art_url = book["cover_url"] + "?style=art"
+
+    art = client.get(art_url)
+
+    assert art.status_code == 200
+    assert art.headers["content-type"] == "image/png"
+    assert struct.unpack(">II", art.content[16:24]) == (330, 440)  # the page's own shape
+    assert art.content != page1
+    # drawn, not scanned: all four corners are the same flat ground, and it is not paper white
+    with pymupdf.open(stream=art.content, filetype="png") as image:
+        pix = image[0].get_pixmap()
+        corners = {pix.pixel(x, y) for x, y in ((0, 0), (pix.width - 1, 0), (0, pix.height - 1), (pix.width - 1, pix.height - 1))}
+        assert len(corners) == 1 and (255, 255, 255) not in corners
+    # served again from the cache, and removed with the book
+    assert client.get(art_url).content == art.content
+    assert client.get(book["cover_url"]).content == page1
+    client.delete(f"/api/books/{book['id']}")
+    assert client.get(art_url).status_code == 404
+
+
+def test_art_covers_fall_back_to_page_1_for_titles_the_fonts_cannot_set(folder, make_pdf, import_folder):
+    make_pdf(folder / "book.pdf", title="形态発生論", author="チューリング")
+    book = import_folder(folder)["added"][0]
+    page1 = client.get(book["cover_url"]).content
+
+    assert client.get(book["cover_url"] + "?style=art").content == page1
+
+
+def test_the_cover_mode_is_remembered():
+    assert client.get("/api/preferences").json() == {"cover_style": "page1"}
+
+    assert client.put("/api/preferences", json={"cover_style": "art"}).status_code == 204
+    assert client.get("/api/preferences").json() == {"cover_style": "art"}
+    assert client.put("/api/preferences", json={"cover_style": "collage"}).status_code == 422
+    assert client.get("/api/preferences").json() == {"cover_style": "art"}

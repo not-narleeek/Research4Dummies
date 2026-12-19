@@ -361,6 +361,92 @@ body {
 
 .agent-user {
   color: #888;
+  white-space: pre-wrap; /* typed by the reader, not markdown */
+}
+
+/* ---- Agent answers: rendered markdown ---- */
+
+.agent-md {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.agent-md > :first-child,
+.agent-md li > :first-child {
+  margin-top: 0;
+}
+
+.agent-md > :last-child,
+.agent-md li > :last-child {
+  margin-bottom: 0;
+}
+
+.agent-md p,
+.agent-md ul,
+.agent-md ol,
+.agent-md blockquote,
+.agent-md pre,
+.agent-md table {
+  margin: 0 0 10px;
+}
+
+.agent-md ul,
+.agent-md ol {
+  padding-left: 20px;
+}
+
+.agent-md h1,
+.agent-md h2,
+.agent-md h3,
+.agent-md h4 {
+  margin: 14px 0 6px;
+  font-size: 14px;
+  color: #eee;
+}
+
+.agent-md code {
+  background: #242424;
+  border-radius: 3px;
+  padding: 1px 4px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+}
+
+.agent-md pre {
+  background: #111;
+  border-radius: 4px;
+  padding: 10px;
+  overflow-x: auto;
+}
+
+.agent-md pre code {
+  background: none;
+  padding: 0;
+}
+
+.agent-md a {
+  color: #9cf;
+}
+
+.agent-md blockquote {
+  border-left: 2px solid #555;
+  padding-left: 10px;
+  color: #aaa;
+}
+
+.agent-md th,
+.agent-md td {
+  border: 1px solid #333;
+  padding: 2px 8px;
+}
+
+.agent-md th {
+  background: #222;
+}
+
+.agent-md hr {
+  border: none;
+  border-top: 1px solid #2a2a2a;
 }
 
 .agent-log-line {
@@ -384,6 +470,8 @@ body {
 }
 
 .agent-input {
+  display: block;
+  width: 100%; /* it sits in its own wrapper now, so it no longer stretches on its own */
   background: #1c1c1c;
   border: none;
   border-top: 1px solid #2a2a2a;
@@ -408,6 +496,55 @@ body {
   padding: 6px 12px;
   background: #161616;
   border-top: 1px solid #2a2a2a;
+}
+
+.agent-composer {
+  position: relative;
+}
+
+/* Notes offered on the `@` being typed: over the log, right above the input */
+.mention-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  z-index: 1;
+  max-height: 280px;
+  overflow-y: auto;
+  background: #161616;
+  border: 1px solid #333;
+  border-bottom: none;
+}
+
+.mention-options {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mention-option {
+  padding: 8px 12px;
+  border-bottom: 1px solid #222;
+  cursor: pointer;
+}
+
+.mention-option:hover,
+.mention-option.active {
+  background: #242424;
+}
+
+.mention-empty {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #777;
+}
+
+.agent-mention {
+  background: #2a2a2a;
+  color: #ddd;
+  border-radius: 3px;
+  padding: 0 4px;
 }
 
 /* ---- Viewer: library navigation ---- */
@@ -498,6 +635,90 @@ body {
   font-size: 12px;
   color: #777;
   margin-right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.library-cover-select {
+  font: inherit;
+  font-family: inherit;
+  color: #ccc;
+  background: #1a1a1a;
+  border: 1px solid #333;
+  border-radius: 3px;
+  padding: 2px 4px;
+}
+
+.library-cover-select:focus-visible {
+  outline: 2px solid #a86;
+  outline-offset: 1px;
+}
+
+/* ---- Notes panel: toolbar, empty state, export status ---- */
+
+.panel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #262626;
+}
+
+.panel-toolbar-label {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #888;
+}
+
+.panel-status {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #9a9;
+  border-bottom: 1px solid #262626;
+}
+
+.panel-status code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  color: #ddd;
+  word-break: break-all;
+}
+
+.panel-status a {
+  color: #a86;
+}
+
+.panel-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: auto;
+}
+
+.panel-empty .panel-hint {
+  margin: 0;
+  text-align: center;
+}
+
+.panel-hint-keys {
+  margin: 6px 0 0;
+  padding: 0 16px;
+  font-size: 11px;
+  color: #555;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.panel-hint-keys kbd {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10px;
+  color: #777;
+  border: 1px solid #333;
+  border-radius: 3px;
+  padding: 0 4px;
 }
 
 .library-message {
@@ -916,21 +1137,28 @@ body {
   color: #666;
 }
 
+/* one card per note, a gap between them: where a note ends is plain to see */
 .note-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .note {
   position: relative;
-  border-bottom: 1px solid #222;
+  background: #161616;
+  border: 1px solid #2c2c2c;
+  border-radius: 6px;
+  overflow: hidden;
 }
 
 .note-open {
   display: block;
   width: 100%;
-  padding: 10px 34px 10px 12px;
+  padding: 12px 34px 10px 12px;
   background: none;
   border: none;
   color: inherit;
@@ -950,32 +1178,75 @@ body {
 
 .note-head {
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.1em;
   color: #888;
 }
 
 .note-quote,
 .note-thought {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  display: block;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
+/* a long quote or thought: three lines, then the reader's choice to see it all */
+.clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* the quote is the note; the thought comes second */
 .note-quote {
-  font-size: 13px;
-  line-height: 1.45;
-  color: #ddd;
+  font-size: 15px;
+  line-height: 1.4;
+  color: #eee;
 }
 
 .note-thought {
-  margin-top: 4px;
-  font-size: 12px;
+  margin-top: 6px;
+  font-size: 13px;
   line-height: 1.45;
   color: #999;
+}
+
+.note-more {
+  margin-top: 4px;
+  padding: 2px 0 0;
+  background: none;
+  border: none;
+  color: #888;
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.note-more:hover {
+  color: #ddd;
+}
+
+/* one clear action, across the foot of the note */
+.note-ask {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  background: none;
+  border: none;
+  border-top: 1px solid #222;
+  color: #ccc;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.note-ask:hover {
+  background: #1f1f1f;
+  color: #eee;
 }
 
 .note-remove {

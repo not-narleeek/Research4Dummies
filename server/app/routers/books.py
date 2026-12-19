@@ -1,4 +1,5 @@
-"""Library endpoints: the registered PDFs, their covers, reading progress, highlights."""
+"""Library endpoints: the registered PDFs, their covers, reading progress, highlights
+and the exported notes file."""
 
 from pathlib import Path
 
@@ -6,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
-from .. import library
+from .. import library, pdfs
 
 router = APIRouter(prefix="/api/books")
 
@@ -95,9 +96,18 @@ def book_file(book_id: str) -> FileResponse:
 
 
 @router.get("/{book_id}/cover")
-def book_cover(book_id: str) -> FileResponse:
-    _require(book_id)
+def book_cover(book_id: str, style: str = "page1") -> FileResponse:
+    """A book's cover: page 1, or with `style=art` a typographic cover (page 1 whenever
+    one cannot be made for this book)."""
+    book = _require(book_id)
     cover = library.cover_path(book_id)
+    if style == "art" and not book["missing"]:
+        art = library.cover_path(book_id, "art")
+        if not art.is_file():
+            art.parent.mkdir(parents=True, exist_ok=True)
+            pdfs.write_art_cover(Path(book["path"]), art, book["title"], book["author"])
+        if art.is_file():
+            cover = art
     if not cover.is_file():
         raise HTTPException(404, "This book has no cover image.")
     return FileResponse(
@@ -143,3 +153,26 @@ def add_highlight(book_id: str, body: HighlightIn) -> dict:
 def remove_highlight(book_id: str, highlight_id: str) -> None:
     if not library.remove_highlight(book_id, highlight_id):
         raise HTTPException(404, f"Unknown highlight: {highlight_id}")
+
+
+@router.post("/{book_id}/notes.md")
+def export_notes(book_id: str) -> dict:
+    """Write every note of the book into `<title>.notes.md` beside its PDF."""
+    book = _require(book_id)
+    try:
+        exported = library.export_notes(book)
+    except OSError as exc:
+        raise HTTPException(500, f"The notes file could not be written beside the PDF: {exc}") from exc
+    if exported is None:
+        raise HTTPException(422, "This book has no notes to export yet.")
+    return exported
+
+
+@router.get("/{book_id}/notes.md")
+def download_notes(book_id: str) -> FileResponse:
+    """The exported notes file, as a download; it has to have been exported first."""
+    book = _require(book_id)
+    path = library.notes_path(book)
+    if not path.is_file():
+        raise HTTPException(404, "This book's notes have not been exported.")
+    return FileResponse(path, media_type="text/markdown", filename=path.name)
