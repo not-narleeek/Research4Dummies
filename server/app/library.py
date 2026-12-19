@@ -1,11 +1,14 @@
-"""Library service: which PDFs the reader registered, where each one is on disk, and
-how far the reader got in it.
+"""Library service: which PDFs the reader registered, where each one is on disk, how
+far the reader got in it, and which passages were captured in it.
 
-That is app state, so it lives in SQLite (PLAN invariant 1). The PDFs themselves
-stay where they are and are only referenced by path; cover images are a derived
-cache under DATA_DIR/covers.
+That is app state, so it lives in SQLite (PLAN invariant 1): the book list, reading
+progress, and for each captured passage its anchor on the page plus a pointer to
+its note. The PDFs themselves stay where they are and are only referenced by path.
+A captured passage's note is a markdown card beside the PDF (see sidecars.py); cover
+images are a derived cache under DATA_DIR/covers.
 """
 
+import json
 import sqlite3
 import uuid
 from collections.abc import Iterator
@@ -13,7 +16,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import config_store, pdfs
+from . import config_store, pdfs, sidecars
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS books (
@@ -25,6 +28,14 @@ CREATE TABLE IF NOT EXISTS books (
     added_at     TEXT NOT NULL,
     last_read_at TEXT,
     last_page    INTEGER
+);
+CREATE TABLE IF NOT EXISTS highlights (
+    id          TEXT PRIMARY KEY,
+    book_id     TEXT NOT NULL,
+    page        INTEGER NOT NULL,
+    quads       TEXT NOT NULL,
+    card        TEXT NOT NULL,
+    created_at  TEXT NOT NULL
 )
 """
 
@@ -155,8 +166,85 @@ def set_progress(book_id: str, page: int) -> bool:
 
 
 def remove_book(book_id: str) -> bool:
-    """Forget a book and its cover; the PDF on disk is not touched. False when unknown."""
+    """Forget a book, its cover and where its captured passages sit; False when unknown.
+
+    The note cards beside the PDF stay: they are the reader's notes, not the library's.
+    """
     with _db() as con:
+        con.execute("DELETE FROM highlights WHERE book_id = ?", (book_id,))
         cur = con.execute("DELETE FROM books WHERE id = ?", (book_id,))
     cover_path(book_id).unlink(missing_ok=True)
     return cur.rowcount > 0
+
+
+def _highlight(row: sqlite3.Row, card: dict) -> dict:
+    return {
+        "id": row["id"],
+        "page": row["page"],
+        "quads": json.loads(row["quads"]),
+        "card": f"cards/{Path(row['card']).name}",
+        "created_at": row["created_at"],
+        "number": card["number"],
+        "quote": card["quote"],
+        "thought": card["thought"],
+    }
+
+
+def list_highlights(book: dict) -> list[dict]:
+    """A book's saved highlights, newest first, each carrying the note read from its card."""
+    with _db() as con:
+        rows = con.execute(
+            "SELECT * FROM highlights WHERE book_id = ? ORDER BY created_at DESC",
+            (book["id"],),
+        ).fetchall()
+    highlights = []
+    for row in rows:
+        card = sidecars.read_card(Path(row["card"]))
+        if card is not None:  # a card the reader deleted by hand has nothing left to show
+            highlights.append(_highlight(row, card))
+    return highlights
+
+
+def add_highlight(
+    book: dict, page: int, quads: list[list[float]], quote: str, thought: str
+) -> dict:
+    """Save a captured passage: its note as a card beside the PDF, its anchor in SQLite."""
+    cards = sidecars.cards_dir(Path(book["path"]))
+    cards.mkdir(parents=True, exist_ok=True)
+    number = sidecars.next_card_number(cards)
+    created = _now()
+    card_path = cards / f"{number:04d}-{sidecars.slug(quote)}.md"
+    sidecars.write_card(
+        card_path, number=number, page=page, quote=quote, thought=thought, created=created
+    )
+    highlight_id = uuid.uuid4().hex
+    with _db() as con:
+        con.execute(
+            "INSERT INTO highlights (id, book_id, page, quads, card, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (highlight_id, book["id"], page, json.dumps(quads), str(card_path), created),
+        )
+    return {
+        "id": highlight_id,
+        "page": page,
+        "quads": quads,
+        "card": f"cards/{card_path.name}",
+        "created_at": created,
+        "number": number,
+        "quote": quote,
+        "thought": thought,
+    }
+
+
+def remove_highlight(book_id: str, highlight_id: str) -> bool:
+    """Forget a highlight and delete its card; False when it is unknown."""
+    with _db() as con:
+        row = con.execute(
+            "SELECT card FROM highlights WHERE id = ? AND book_id = ?",
+            (highlight_id, book_id),
+        ).fetchone()
+        if row is None:
+            return False
+        con.execute("DELETE FROM highlights WHERE id = ?", (highlight_id,))
+    Path(row["card"]).unlink(missing_ok=True)
+    return True

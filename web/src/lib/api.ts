@@ -14,6 +14,24 @@ export type Book = {
   missing: boolean; // the file has moved or been deleted since it was registered
 };
 
+// one box on a page: x, y, width, height in PDF points from its top-left corner
+export type Quad = [number, number, number, number];
+
+/** A passage the reader captured: where it sits on its page and the note with it. */
+export type Highlight = {
+  id: string;
+  page: number;
+  quads: Quad[]; // one per text line
+  quote: string;
+  thought: string;
+  number: number; // its card's number, shown as NO. n
+  created_at: string; // ISO-8601 UTC
+  card: string; // the markdown card beside the PDF, relative to the sidecar folder
+};
+
+/** A selection that is waiting to be saved or cancelled. */
+export type Capture = { page: number; quads: Quad[]; quote: string };
+
 export type FolderEntry = { name: string; path: string; kind: "dir" | "pdf" };
 
 export type FolderListing = {
@@ -64,12 +82,16 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
-    // Error responses carry {"detail": "..."}; show that rather than raw JSON.
+    // Error responses carry {"detail": ...}; show that rather than raw JSON.
     const text = await res.text().catch(() => "");
     let detail: string | null = null;
     try {
-      const parsed = JSON.parse(text) as { detail?: unknown } | null;
-      if (typeof parsed?.detail === "string") detail = parsed.detail;
+      const d = (JSON.parse(text) as { detail?: unknown } | null)?.detail;
+      if (typeof d === "string") detail = d;
+      else if (Array.isArray(d)) {
+        // validation errors: [{"msg": "...", ...}]
+        detail = d.map((item) => (typeof item?.msg === "string" ? item.msg : JSON.stringify(item))).join("; ");
+      }
     } catch {
       // not JSON: the raw text is all there is
     }
@@ -97,6 +119,15 @@ export const setProgress = (id: string, page: number) =>
   send<void>("PUT", `/api/books/${id}/progress`, { page });
 
 export const removeBook = (id: string) => send<void>("DELETE", `/api/books/${id}`);
+
+export const fetchHighlights = (id: string) =>
+  getJson<Highlight[]>(`/api/books/${id}/highlights`);
+
+export const saveHighlight = (id: string, capture: Capture, thought: string) =>
+  postJson<Highlight>(`/api/books/${id}/highlights`, { ...capture, thought });
+
+export const removeHighlight = (id: string, highlightId: string) =>
+  send<void>("DELETE", `/api/books/${id}/highlights/${highlightId}`);
 
 export const listFolder = (path?: string) =>
   getJson<FolderListing>(path ? `/api/fs?path=${encodeURIComponent(path)}` : "/api/fs");

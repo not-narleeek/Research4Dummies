@@ -2,8 +2,6 @@
 
 import struct
 
-import pymupdf
-import pytest
 from fastapi.testclient import TestClient
 
 from app import config_store
@@ -11,42 +9,8 @@ from app.main import app
 
 client = TestClient(app)
 
-META = {
-    "title": "",
-    "author": "",
-    "subject": "",
-    "keywords": "",
-    "creator": "",
-    "producer": "",
-    "creationDate": "",
-    "modDate": "",
-}
 
-
-def make_pdf(path, title="", author="", pages=3, size=(300, 400)) -> object:
-    """A PDF of blank pages carrying optional title and author metadata."""
-    with pymupdf.open() as doc:
-        for _ in range(pages):
-            doc.new_page(width=size[0], height=size[1])
-        doc.set_metadata({**META, "title": title, "author": author})
-        doc.save(path)
-    return path
-
-
-def import_folder(folder) -> dict:
-    resp = client.post("/api/books/import", json={"path": str(folder)})
-    assert resp.status_code == 201
-    return resp.json()
-
-
-@pytest.fixture
-def folder(tmp_path):
-    folder = tmp_path / "papers"
-    folder.mkdir()
-    return folder
-
-
-def test_import_registers_each_pdf_with_what_the_file_says_about_itself(folder):
+def test_import_registers_each_pdf_with_what_the_file_says_about_itself(folder, make_pdf, import_folder):
     make_pdf(
         folder / "morphogenesis.pdf",
         title="The Chemical Basis of\nMorphogenesis",
@@ -67,7 +31,7 @@ def test_import_registers_each_pdf_with_what_the_file_says_about_itself(folder):
     ]
 
 
-def test_unreadable_files_are_reported_and_left_out(folder):
+def test_unreadable_files_are_reported_and_left_out(folder, make_pdf, import_folder):
     make_pdf(folder / "good.pdf", title="Good")
     (folder / "broken.pdf").write_bytes(b"this is not a pdf")
 
@@ -77,7 +41,7 @@ def test_unreadable_files_are_reported_and_left_out(folder):
     assert result["unreadable"] == ["broken.pdf"]
 
 
-def test_unread_books_are_alphabetical_and_read_ones_come_first(folder):
+def test_unread_books_are_alphabetical_and_read_ones_come_first(folder, make_pdf, import_folder):
     make_pdf(folder / "b.pdf", title="Zebra")
     make_pdf(folder / "a.pdf", title="Aardvark")
     make_pdf(folder / "c.pdf", title="Moose")
@@ -93,7 +57,7 @@ def test_unread_books_are_alphabetical_and_read_ones_come_first(folder):
     ]
 
 
-def test_the_pdf_and_its_cover_are_served(folder):
+def test_the_pdf_and_its_cover_are_served(folder, make_pdf, import_folder):
     make_pdf(folder / "book.pdf", title="Book", pages=2)
     book = import_folder(folder)["added"][0]
 
@@ -111,7 +75,7 @@ def test_the_pdf_and_its_cover_are_served(folder):
     assert struct.unpack(">II", cover.content[16:24]) == (330, 440)
 
 
-def test_progress_is_saved_clamped_and_used_to_resume(folder):
+def test_progress_is_saved_clamped_and_used_to_resume(folder, make_pdf, import_folder):
     make_pdf(folder / "book.pdf", title="Book", pages=10)
     book = import_folder(folder)["added"][0]
     assert client.get("/api/books/current").json() == {"book": None}
@@ -128,7 +92,7 @@ def test_progress_is_saved_clamped_and_used_to_resume(folder):
     assert client.put(f"/api/books/{book['id']}/progress", json={"page": 0}).status_code == 422
 
 
-def test_the_book_read_most_recently_is_the_one_to_resume(folder):
+def test_the_book_read_most_recently_is_the_one_to_resume(folder, make_pdf, import_folder):
     make_pdf(folder / "one.pdf", title="One")
     make_pdf(folder / "two.pdf", title="Two")
     one, two = import_folder(folder)["added"]
@@ -141,7 +105,7 @@ def test_the_book_read_most_recently_is_the_one_to_resume(folder):
     assert client.get("/api/books/current").json()["book"]["title"] == "One"
 
 
-def test_opening_a_file_registers_it_once(folder):
+def test_opening_a_file_registers_it_once(folder, make_pdf, import_folder):
     path = make_pdf(folder / "single.pdf", title="Single")
 
     first = client.post("/api/books", json={"path": str(path)})
@@ -154,7 +118,7 @@ def test_opening_a_file_registers_it_once(folder):
     assert import_folder(folder)["added"] == []
 
 
-def test_what_is_not_a_readable_pdf_or_a_folder_is_rejected(folder, tmp_path):
+def test_what_is_not_a_readable_pdf_or_a_folder_is_rejected(folder, make_pdf, tmp_path):
     (folder / "broken.pdf").write_bytes(b"nope")
 
     assert client.post("/api/books", json={"path": str(folder / "broken.pdf")}).status_code == 400
@@ -162,7 +126,7 @@ def test_what_is_not_a_readable_pdf_or_a_folder_is_rejected(folder, tmp_path):
     assert client.post("/api/books/import", json={"path": str(tmp_path / "no-such-dir")}).status_code == 400
 
 
-def test_removing_a_book_forgets_it_and_leaves_the_file_alone(folder):
+def test_removing_a_book_forgets_it_and_leaves_the_file_alone(folder, make_pdf, import_folder):
     path = make_pdf(folder / "gone.pdf", title="Gone")
     book = import_folder(folder)["added"][0]
     covers = config_store.DATA_DIR / "covers"
@@ -176,7 +140,7 @@ def test_removing_a_book_forgets_it_and_leaves_the_file_alone(folder):
     assert client.delete(f"/api/books/{book['id']}").status_code == 404
 
 
-def test_a_file_that_moved_or_was_deleted_is_reported(folder):
+def test_a_file_that_moved_or_was_deleted_is_reported(folder, make_pdf, import_folder):
     path = make_pdf(folder / "moved.pdf", title="Moved")
     book = import_folder(folder)["added"][0]
 

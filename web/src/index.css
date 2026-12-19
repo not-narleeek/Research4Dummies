@@ -120,29 +120,53 @@ body {
   position: relative;
   background: white;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
+  /* pdf.js sizes its text-layer type from this; the viewer sets --scale-factor per page */
+  --total-scale-factor: var(--scale-factor);
 }
 
-/* ---- pdf.js text layer (selectable) ---- */
+/* ---- pdf.js text layer (selectable) ----
+   The .textLayer rules of pdf.js's own pdf_viewer.css and nothing else from that
+   file: it also styles a viewer UI whose class names (.dialog, .sidebar) this app
+   uses differently. pdf.js places each span by page percentages and sizes it
+   through variables: --font-height and --scale-x are set on the span itself, the
+   scale comes down from the page. */
 
 .textLayer {
   position: absolute;
-  top: 0;
-  left: 0;
-  overflow: hidden;
+  inset: 0;
+  overflow: clip;
   line-height: 1;
+  text-align: initial;
+  -webkit-text-size-adjust: none;
   text-size-adjust: none;
   forced-color-adjust: none;
   transform-origin: 0 0;
+  caret-color: CanvasText;
   z-index: 1;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
 }
 
-.textLayer span,
-.textLayer br {
+.textLayer :is(span, br) {
   color: transparent;
   position: absolute;
   white-space: pre;
   cursor: text;
   transform-origin: 0% 0%;
+}
+
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.textLayer .markedContent {
+  display: contents;
 }
 
 .textLayer ::selection {
@@ -769,4 +793,208 @@ body {
 .btn-primary:hover:not(:disabled) {
   background: #fff;
   border-color: #fff;
+}
+
+/* ---- Highlights (over the page canvas, under the selectable text) ---- */
+
+.highlight-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.highlight {
+  position: absolute;
+  background: rgba(250, 204, 21, 0.32);
+  border-radius: 2px;
+  mix-blend-mode: multiply;
+}
+
+.highlight-pending {
+  background: rgba(96, 165, 250, 0.38);
+}
+
+@keyframes highlight-flash {
+  0%,
+  100% {
+    background-color: rgba(250, 204, 21, 0.32);
+  }
+
+  25%,
+  70% {
+    background-color: rgba(245, 158, 11, 0.7);
+  }
+}
+
+.highlight-flash {
+  animation: highlight-flash 1600ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .highlight-flash {
+    animation: none;
+    background: rgba(245, 158, 11, 0.7);
+  }
+}
+
+/* ---- Notes panel ---- */
+
+.panel-notes {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-pad {
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.capture {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: #161616;
+  border-bottom: 1px solid #2a2a2a;
+}
+
+.capture-head {
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  color: #888;
+}
+
+.capture-quote {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 8em;
+  overflow-y: auto;
+  border-left: 2px solid #555;
+  background: #1c1c1c;
+  color: #ddd;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.capture-thought {
+  background: #1c1c1c;
+  border: 1px solid #333;
+  border-radius: 4px;
+  color: #ddd;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.capture-thought:focus {
+  outline: none;
+  border-color: #666;
+}
+
+.capture-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.capture-actions .btn {
+  align-self: auto;
+}
+
+.capture-keys {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: #666;
+}
+
+.note-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.note {
+  position: relative;
+  border-bottom: 1px solid #222;
+}
+
+.note-open {
+  display: block;
+  width: 100%;
+  padding: 10px 34px 10px 12px;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.note-open:hover {
+  background: #181818;
+}
+
+.note-open:focus-visible {
+  outline: 2px solid #999;
+  outline-offset: -2px;
+}
+
+.note-head {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #888;
+}
+
+.note-quote,
+.note-thought {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.note-quote {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #ddd;
+}
+
+.note-thought {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #999;
+}
+
+.note-remove {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: #777;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.note-remove:hover,
+.note-remove:focus-visible {
+  color: #eee;
+  background: #242424;
 }

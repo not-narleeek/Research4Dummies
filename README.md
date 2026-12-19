@@ -2,7 +2,7 @@
 
 Local-first PDF research reader where a **user-connected AI agent manages the app**: on first open it writes a per-document `AGENTS.md` memory sidecar, explains complex content and mathematics, generates visualizations of abstract expressions in a companion window beside the paper — and everything you save persists as plain markdown and is restored on every reopen.
 
-**Status:** **P0 + P1 complete** — library (folder import, covers, progress and resume), pdf.js viewer (single/2-up, zoom, text selection), agent connectors (API key / local OpenAI-compatible / Claude subscription OAuth), tool-calling agent loop with streaming and a per-session conversation memory, reader-state tool. Next: **P2** (selection & capture).
+**Status:** **P0 + P1 + P2 complete** — library (folder import, covers, progress and resume), highlight a passage and keep it as a note (markdown cards beside the PDF), pdf.js viewer (single/2-up, zoom, text selection), agent connectors (API key / local OpenAI-compatible / Claude subscription OAuth), tool-calling agent loop with streaming and a per-session conversation memory, reader-state tool. Not built: P2's `Ask` step and everything after it.
 
 ## Documentation
 
@@ -35,7 +35,7 @@ cd web && npm install
 npm run dev
 ```
 
-Check: `curl localhost:8110/api/health` → `{"status":"ok",...}`, then open http://localhost:5173. On first use the library is empty: **Import folder…** registers the PDFs in a folder (files stay where they are). To use AGENT, connect a model in SETTINGS (API key, local OpenAI-compatible endpoint, or Claude subscription).
+Check: `curl localhost:8110/api/health` → `{"status":"ok",...}`, then open http://localhost:5173. On first use the library is empty: **Import folder…** registers the PDFs in a folder (files stay where they are). While reading, select text to capture it as a note: Enter saves, Shift+Enter adds a line, Esc cancels. To use AGENT, connect a model in SETTINGS (API key, local OpenAI-compatible endpoint, or Claude subscription).
 
 ## License
 

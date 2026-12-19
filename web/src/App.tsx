@@ -1,28 +1,44 @@
-import { useEffect, useState } from "react";
-import PdfViewer from "./viewer/PdfViewer";
+import { useEffect, useMemo, useRef, useState } from "react";
+import PdfViewer, { type Jump } from "./viewer/PdfViewer";
 import SettingsPanel from "./panels/SettingsPanel";
 import AgentPanel from "./panels/AgentPanel";
+import NotesPanel from "./panels/NotesPanel";
 import LibraryView from "./library/LibraryView";
 import PathPicker from "./library/PathPicker";
 import {
   fetchCurrentBook,
+  fetchHighlights,
   fetchProviders,
   openBook,
+  removeHighlight,
+  saveHighlight,
   type Book,
+  type Capture,
+  type Highlight,
   type ProvidersResponse,
 } from "./lib/api";
 
-type Tab = "agent" | "settings";
+type Tab = "notes" | "agent" | "settings";
 
 // The app is either in the library or reading one book.
 type View = { kind: "library" } | { kind: "reader"; book: Book };
 
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 export default function App() {
-  const [tab, setTab] = useState<Tab>("agent");
+  const [tab, setTab] = useState<Tab>("notes");
   const [providers, setProviders] = useState<ProvidersResponse | null>(null);
   const [view, setView] = useState<View | null>(null); // null until the app knows what to open
   const [hasLastBook, setHasLastBook] = useState(false);
   const [picking, setPicking] = useState(false);
+  // The open book's saved highlights, and the passage waiting to be saved or cancelled.
+  const [highlights, setHighlights] = useState<Highlight[]>([]);
+  const [draft, setDraft] = useState<Capture | null>(null);
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const [jump, setJump] = useState<Jump | null>(null);
+  const loadingHighlightsFor = useRef<string | null>(null);
+
+  const reader = view?.kind === "reader" ? view.book : null;
 
   const refreshProviders = () => {
     fetchProviders()
@@ -36,7 +52,8 @@ export default function App() {
     fetchCurrentBook()
       .then(({ book }) => {
         setHasLastBook(book !== null);
-        setView(book ? { kind: "reader", book } : { kind: "library" });
+        if (book) openInto(book);
+        else setView({ kind: "library" });
       })
       .catch(() => setView({ kind: "library" }));
   }, []);
@@ -44,6 +61,18 @@ export default function App() {
   const openInto = (book: Book) => {
     setHasLastBook(true);
     setView({ kind: "reader", book });
+    setDraft(null);
+    setNoteError(null);
+    // Highlights of a book that was just left must not land on the one opened now.
+    loadingHighlightsFor.current = book.id;
+    fetchHighlights(book.id).then(
+      (loaded) => {
+        if (loadingHighlightsFor.current === book.id) setHighlights(loaded);
+      },
+      (e: unknown) => {
+        if (loadingHighlightsFor.current === book.id) setNoteError(errorText(e));
+      },
+    );
   };
 
   // "Back to reading" asks the app again, so it resumes at the latest page.
@@ -51,6 +80,21 @@ export default function App() {
     const { book } = await fetchCurrentBook();
     if (book) openInto(book);
   };
+
+  const saveCapture = async (thought: string) => {
+    if (!draft || !reader) return;
+    const saved = await saveHighlight(reader.id, draft, thought);
+    setHighlights((all) => [saved, ...all]);
+    setDraft(null);
+  };
+
+  const deleteNote = async (highlight: Highlight) => {
+    if (!reader) return;
+    await removeHighlight(reader.id, highlight.id);
+    setHighlights((all) => all.filter((h) => h.id !== highlight.id));
+  };
+
+  const pending = useMemo(() => draft && { page: draft.page, quads: draft.quads }, [draft]);
 
   const active = providers?.active ?? null;
 
@@ -64,18 +108,31 @@ export default function App() {
           onPickFile={() => setPicking(true)}
         />
       )}
-      {view?.kind === "reader" && (
+      {reader && (
         <div className="app-root">
           <div className="viewer-fill">
             <PdfViewer
-              key={view.book.id}
-              book={view.book}
+              key={reader.id}
+              book={reader}
+              highlights={highlights}
+              pending={pending}
+              jump={jump}
+              onCapture={(capture) => {
+                setDraft(capture);
+                setTab("notes");
+              }}
               onLibrary={() => setView({ kind: "library" })}
               onOpenFile={() => setPicking(true)}
             />
           </div>
           <aside className="sidebar">
             <div className="sidebar-tabs">
+              <button
+                className={`sidebar-tab ${tab === "notes" ? "active" : ""}`}
+                onClick={() => setTab("notes")}
+              >
+                NOTES
+              </button>
               <button
                 className={`sidebar-tab ${tab === "agent" ? "active" : ""}`}
                 onClick={() => setTab("agent")}
@@ -90,6 +147,19 @@ export default function App() {
               </button>
             </div>
             <div className="sidebar-body">
+              <div className="sidebar-pane" hidden={tab !== "notes"}>
+                <NotesPanel
+                  highlights={highlights}
+                  draft={draft}
+                  loadError={noteError}
+                  onSave={saveCapture}
+                  onCancel={() => setDraft(null)}
+                  onDelete={deleteNote}
+                  onJump={(highlight) =>
+                    setJump({ page: highlight.page, highlightId: highlight.id, nonce: Date.now() })
+                  }
+                />
+              </div>
               <div className="sidebar-pane" hidden={tab !== "agent"}>
                 <AgentPanel activeProvider={active} />
               </div>
