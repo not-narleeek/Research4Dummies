@@ -329,6 +329,57 @@ body {
   white-space: pre-wrap;
 }
 
+/* ---- Memory: the document's map and the job writing it ---- */
+
+.panel-memory {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.memory-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #2a2a2a;
+}
+
+.memory-step {
+  flex: 1;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: #999;
+}
+
+.memory-detail {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: #888;
+}
+
+.memory-md {
+  padding: 0 12px 12px;
+}
+
+.tab-mark {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #e0b76f;
+  vertical-align: middle;
+  animation: tab-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes tab-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
 /* ---- Agent panel ---- */
 
 .panel-hint {

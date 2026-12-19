@@ -10,7 +10,7 @@ from typing import Any
 import pymupdf
 from fastapi.concurrency import run_in_threadpool
 
-from . import motion, pdfs
+from . import agents_md, motion, pdfs
 from .runtime import image_block
 
 
@@ -58,11 +58,7 @@ def _document_map(path: Path) -> dict:
     try:
         with pymupdf.open(path) as doc:
             count = doc.page_count
-            outline = [
-                {"level": level, "title": title.strip(), "page": number}
-                for level, title, number, *_ in doc.get_toc()
-                if title.strip() and 1 <= number <= doc.page_count
-            ]
+            outline = pdfs.outline(path)
             if len(outline) < 3:
                 first_lines = [page.get_text().strip().split("\n", 1)[0][:100] for page in doc]
     except (RuntimeError, OSError, ValueError):
@@ -141,6 +137,14 @@ def document_registry(reader_state, book: dict) -> ToolRegistry:
     def search(query: str) -> dict:
         return {"query": query, "results": search_document(path, query)}
 
+    def read_agents_md() -> dict:
+        """The document's memory as it reads now; what "where was I" is answered from."""
+        text = agents_md.read(agents_md.agents_md_path(path))
+        return {"text": text} if text is not None else {"error": "This document has no AGENTS.md yet."}
+
+    def edit_agents_md(edits: dict) -> dict:
+        return agents_md.map_edits(agents_md.agents_md_path(path), edits)
+
     def show_equation_motion(**spec) -> dict:
         """The plot's spec as the agent wrote it, checked: a flaw goes back as the result."""
         problem = motion.check_spec(spec)
@@ -189,6 +193,22 @@ def document_registry(reader_state, book: dict) -> ToolRegistry:
     )
     registry.register(
         "show_equation_motion", motion.TOOL_DESCRIPTION, motion.SPEC_SCHEMA, show_equation_motion
+    )
+    registry.register(
+        "read_agents_md",
+        "The document's memory, AGENTS.md: what the document does, its structure and"
+        " notation, where it gets hard, and where the reader got to (page, sessions,"
+        " cards). Read it first for 'where was I', 'what does this paper do', 'what do"
+        " these symbols mean': it answers without reading any page. It is the reader's"
+        " file too: what they wrote of themselves in it is theirs.",
+        {"type": "object", "properties": {}, "required": []},
+        read_agents_md,
+    )
+    registry.register(
+        "edit_agents_md",
+        agents_md.EDIT_DESCRIPTION,
+        agents_md.EDIT_SCHEMA,
+        edit_agents_md,
     )
     return registry
 

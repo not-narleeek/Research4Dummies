@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import PdfViewer, { type Jump } from "./viewer/PdfViewer";
 import SettingsPanel from "./panels/SettingsPanel";
+import MemoryPanel from "./panels/MemoryPanel";
 import AgentPanel from "./panels/AgentPanel";
 import NotesPanel from "./panels/NotesPanel";
 import LibraryView from "./library/LibraryView";
@@ -11,6 +12,9 @@ import {
   fetchHighlights,
   fetchProviders,
   openBook,
+  cancelMapping,
+  fetchMemory,
+  mapDocument,
   removeAnswer,
   removeHighlight,
   saveAnswer,
@@ -20,10 +24,11 @@ import {
   type MotionSpec,
   type Capture,
   type Highlight,
+  type Memory,
   type ProvidersResponse,
 } from "./lib/api";
 
-type Tab = "notes" | "agent" | "settings";
+type Tab = "notes" | "agent" | "memory" | "settings";
 
 // The app is either in the library or reading one book.
 type View = { kind: "library" } | { kind: "reader"; book: Book };
@@ -39,6 +44,8 @@ export default function App() {
   // The open book's saved highlights, and the passage waiting to be saved or cancelled.
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [answers, setAnswers] = useState<Answer[]>([]); // answers kept as cards
+  // the open book's memory (AGENTS.md) and the job writing it, if one runs
+  const [memory, setMemory] = useState<Memory | null>(null);
   const [draft, setDraft] = useState<Capture | null>(null);
   const [noteError, setNoteError] = useState<string | null>(null);
   const [jump, setJump] = useState<Jump | null>(null);
@@ -73,6 +80,21 @@ export default function App() {
     setNoteError(null);
     // Highlights of a book that was just left must not land on the one opened now.
     loadingHighlightsFor.current = book.id;
+    setMemory(null);
+    fetchMemory(book.id).then(
+      (loaded) => {
+        if (loadingHighlightsFor.current !== book.id) return;
+        setMemory(loaded);
+        // a document is mapped the first time it is opened; the reader is not held up for it
+        if (!loaded.agents_md && !loaded.job && !book.missing) {
+          mapDocument(book.id).then(
+            (mapping) => loadingHighlightsFor.current === book.id && setMemory(mapping),
+            () => undefined,
+          );
+        }
+      },
+      () => undefined,
+    );
     Promise.all([fetchHighlights(book.id), fetchAnswers(book.id)]).then(
       ([loaded, kept]) => {
         if (loadingHighlightsFor.current !== book.id) return;
@@ -141,6 +163,22 @@ export default function App() {
     setAnswers((all) => all.filter((a) => a.id !== answer.id));
   };
 
+  // while the document is being mapped, the sidebar follows the job's step
+  const jobId = memory?.job?.status === "running" ? reader?.id : null;
+  useEffect(() => {
+    if (!jobId) return;
+    const timer = setInterval(() => {
+      fetchMemory(jobId).then((now) => setMemory((was) => (was ? now : was)), () => undefined);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [jobId]);
+
+  const stopMapping = async () => {
+    if (!reader) return;
+    await cancelMapping(reader.id).catch(() => undefined);
+    setMemory(await fetchMemory(reader.id));
+  };
+
   const deleteNote = async (highlight: Highlight) => {
     if (!reader) return;
     await removeHighlight(reader.id, highlight.id);
@@ -193,6 +231,15 @@ export default function App() {
                 AGENT
               </button>
               <button
+                className={`sidebar-tab ${tab === "memory" ? "active" : ""}`}
+                onClick={() => setTab("memory")}
+              >
+                MEMORY
+                {memory?.job?.status === "running" && (
+                  <span className="tab-mark" role="status" aria-label="being mapped" />
+                )}
+              </button>
+              <button
                 className={`sidebar-tab ${tab === "settings" ? "active" : ""}`}
                 onClick={() => setTab("settings")}
               >
@@ -229,6 +276,20 @@ export default function App() {
                   onSaveAnswer={keepAnswer}
                 />
 
+              </div>
+              <div className="sidebar-pane" hidden={tab !== "memory"}>
+                {memory && (
+                  <MemoryPanel
+                    bookId={reader.id}
+                    memory={memory}
+                    activeProvider={active}
+                    fileMissing={reader.missing}
+                    onMap={async () => {
+                      setMemory(await mapDocument(reader.id));
+                    }}
+                    onCancel={stopMapping}
+                  />
+                )}
               </div>
               {tab === "settings" && (
                 <div className="sidebar-pane">

@@ -10,6 +10,9 @@ export type Book = {
   added_at: string; // ISO-8601 UTC
   last_read_at: string | null; // null: never opened
   last_page: number | null; // 1-based page the reader resumes at
+  sessions: number; // reading sessions so far
+  memory: boolean; // the document has its AGENTS.md beside it
+  agents_md_path: string; // where that file is on disk
   path: string; // where the PDF is on disk; the library never moves files
   file_url: string;
   cover_url: string;
@@ -88,6 +91,17 @@ export type ReaderState = {
   mode: "single" | "double";
   title: string;
 };
+
+/** The job that maps a document into its AGENTS.md, as the reader sees it. */
+export type MappingJob = {
+  status: "running" | "done" | "failed" | "cancelled";
+  step: string; // what it is doing now
+  detail: string; // how it ended, and why
+  started_at: number; // seconds since the epoch
+  finished_at: number | null;
+};
+
+export type Memory = { agents_md: boolean; path: string | null; job: MappingJob | null };
 
 export type ProviderRow = {
   type: "api-key" | "local" | "oauth-claude";
@@ -184,6 +198,18 @@ export const fetchPageBlocks = (id: string, page: number) =>
 /** Write the book's notes into one `<title>.notes.md` beside its PDF. */
 export const exportNotes = (id: string) =>
   postJson<ExportedNotes>(`/api/books/${id}/notes.md`, {});
+
+export const fetchMemory = (id: string) => getJson<Memory>(`/api/books/${id}/memory`);
+
+/** Map a document in the background: write its AGENTS.md, then have the agent fill it. */
+export const mapDocument = (id: string) => postJson<Memory>(`/api/books/${id}/memory`, {});
+
+export const cancelMapping = (id: string) =>
+  send<void>("POST", `/api/books/${id}/memory/cancel`, {});
+
+/** The memory file's text, as it reads now. */
+export const fetchAgentsMd = (id: string) =>
+  getJson<{ path: string; text: string }>(`/api/books/${id}/agents.md`);
 
 /** The link to an exported notes file (a download once it exists). */
 export const notesDownloadUrl = (id: string) => `/api/books/${id}/notes.md`;

@@ -30,6 +30,8 @@ const STATUS: Record<string, (input: { page?: number; see_figures?: boolean; que
   read_page: (i) => `Reading p. ${i.page}${i.see_figures ? " and its figures" : ""}…`,
   get_document_map: () => "Looking at the document's sections…",
   search_document: (i) => `Searching the document for “${i.query}”…`,
+  read_agents_md: () => "Reading the document's memory…",
+  edit_agents_md: () => "Writing into the document's memory…",
 };
 
 function eventToEntry(event: AgentEvent): Entry {

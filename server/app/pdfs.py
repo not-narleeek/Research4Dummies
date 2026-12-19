@@ -334,6 +334,20 @@ def page_blocks(path: Path, number: int) -> dict | None:
     return {"page": number, "width": size[0], "height": size[1], "blocks": blocks}
 
 
+def outline(path: Path) -> list[dict]:
+    """The document's table of contents as the file has it: level, title and 1-based page
+    of each entry, in order; empty for a document without one."""
+    try:
+        with pymupdf.open(path) as doc:
+            return [
+                {"level": level, "title": title.strip(), "page": number}
+                for level, title, number, *_ in doc.get_toc()
+                if title.strip() and 1 <= number <= doc.page_count
+            ]
+    except (RuntimeError, OSError, ValueError):
+        return []
+
+
 @lru_cache(maxsize=64)
 def _cached_blocks(path: str, stamp: tuple[int, int], number: int) -> dict | None:
     return page_blocks(Path(path), number)

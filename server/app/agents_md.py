@@ -1,0 +1,228 @@
+"""`book.r4d/AGENTS.md`: the agent's memory of a document, a markdown sidecar beside
+the PDF that the reader may edit freely.
+
+    ## Document map                      what the document holds: written by the
+                                         bootstrap job, from the file's outline and
+                                         sampled pages; the agent may change it, key by key
+    ## Reader profile & standing requirements
+                                         the reader's own: no agent writes here
+    ## Reading state                     where the reader got to: kept by the app
+    ## Companion cards                   the notes and answers kept: kept by the app
+    ## Open threads                      questions left open
+
+The file is never rewritten whole by a job: the app creates it once from the template,
+then each change replaces one section or one line of the map. What comes out of the
+document (outline titles, page text) and out of the model is kept to the line it
+belongs to: it cannot grow into a heading or into another section.
+"""
+
+import re
+from pathlib import Path
+
+TEMPLATE_HEADING = "# AGENTS.md — "
+NOTE = "> Agent memory for this document. Edit freely; the agent reads this on open."
+UNMAPPED = "not mapped yet"
+PROFILE_HINT = "- Wants: (yours to write; the agent never changes this section)"
+
+# the lines of the document map, by the label they start with; the first two are the
+# app's from the file, all are the agent's to replace; none reaches another section
+MAP_KEYS = {
+    "type": "Type",
+    "structure": "Structure",
+    "summary": "What the document does",
+    "notation": "Notation",
+    "hotspots": "Difficulty hotspots",
+}
+APP_SECTIONS = ("Reading state", "Companion cards")  # written by the app alone
+AGENT_SECTIONS = ("Document map",)  # written by the agent, key by key
+
+
+def agents_md_path(pdf_path: Path) -> Path:
+    return pdf_path.with_suffix(".r4d") / "AGENTS.md"
+
+
+def read(path: Path) -> str | None:
+    """The file's text; None when there is none."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _one_line(text: str, limit: int = 160) -> str:
+    """A value from the document or the model, made one line that cannot open a section."""
+    return re.sub(r"\s+", " ", text).strip()[:limit]
+
+
+def _value_block(value: str, limit: int = 2500) -> list[str]:
+    """A map value as the lines of its bullet: the first line as it is, the rest indented
+    under it, and no line a heading."""
+    lines = [line.rstrip() for line in value.strip().splitlines() if line.strip()]
+    out: list[str] = []
+    for line in lines:
+        if re.match(r"#{1,6}\s", line):
+            continue
+        out.append(line)
+        if sum(len(word) for word in out) > limit:
+            break
+    if not out:
+        out = [UNMAPPED]
+    return [out[0], *(f"  {line}" for line in out[1:])]
+
+
+def render_template(title: str, author: str, page_count: int, outline: list[dict]) -> str:
+    """The file as a document is first opened: what the file says of itself, and the
+    rest waiting to be mapped."""
+    by = f" · {_one_line(author)}" if author else ""
+    structure: list[str] = []
+    for entry in outline:
+        if entry["level"] == 1:
+            structure.append(f"{_one_line(entry['title'], 120)} (p. {entry['page']})")
+        if len(structure) == 40:
+            break
+    if not structure:
+        structure = [f"{page_count} pages, no outline in the file"]
+    return "\n".join(
+        [
+            TEMPLATE_HEADING + _one_line(title),
+            NOTE,
+            "",
+            "## Document map",
+            f"- Type: {_one_line(title)}{by} · {page_count} pages",
+            "- Structure:",
+            *(f"  - {line}" for line in structure),
+            *[f"- {label}: {UNMAPPED}" for key, label in MAP_KEYS.items() if key not in ("type", "structure")],
+            "",
+            "## Reader profile & standing requirements",
+            PROFILE_HINT,
+            "",
+            "## Reading state",
+            "- Last position: not started · sessions: 0 · cards saved: 0",
+            "",
+            "## Companion cards",
+            "Nothing kept yet.",
+            "",
+            "## Open threads",
+            "",
+        ]
+    )
+
+
+def _section_span(text: str, heading: str) -> tuple[int, int] | None:
+    """Where a `##` section's body starts and ends in `text` (the lines between its
+    heading and the next `## ` heading); None when there is no such section."""
+    match = re.search(rf"^## {re.escape(heading)}[ \t]*\n", text, flags=re.MULTILINE)
+    if match is None:
+        return None
+    after = re.search(r"^## ", text[match.end() :], flags=re.MULTILINE)
+    end = match.end() + after.start() if after else len(text)
+    return match.end(), end
+
+
+def _key_span(section: str, label: str) -> tuple[int, int] | None:
+    """Where a map key's bullet starts and ends inside its section: from its `- Label:`
+    line to the next top-level bullet, blank line or heading."""
+    match = re.search(rf"^- {re.escape(label)}:", section, flags=re.MULTILINE)
+    if match is None:
+        return None
+    after = re.search(r"^(?:- |## |\s*$)", section[match.start() + 1 :], flags=re.MULTILINE)
+    end = match.start() + 1 + after.start() if after else len(section)
+    return match.start(), end
+
+
+def replace_section(text: str, heading: str, body: str) -> str:
+    """`text` with the body of `## heading` replaced by `body` (the heading kept);
+    the section is appended at the end when the reader removed it."""
+    span = _section_span(text, heading)
+    if span is None:
+        return text.rstrip("\n") + f"\n\n## {heading}\n{body.rstrip()}\n"
+    start, end = span
+    return f"{text[:start]}{body.rstrip()}\n\n{text[end:].lstrip(chr(10))}"
+
+
+def replace_map_key(text: str, key: str, value: str) -> str:
+    """`text` with the document map's `key` bullet replaced by `value`.
+
+    ValueError when the key is not one of the map's, or the file has no such line
+    (the reader may have removed it): then the file is left as it is."""
+    if key not in MAP_KEYS:
+        raise ValueError(f"'{key}' is not a line of the document map; the agent changes nothing else.")
+    span = _section_span(text, "Document map")
+    if span is None:
+        raise ValueError("This file has no '## Document map' section.")
+    start, end = span
+    section = text[start:end]
+    at = _key_span(section, MAP_KEYS[key])
+    if at is None:
+        raise ValueError(f"The document map has no '{MAP_KEYS[key]}' line to change.")
+    block = "\n".join(_value_block(value))
+    new = f"{section[:at[0]]}- {MAP_KEYS[key]}: {block}\n{section[at[1]:]}"
+    return f"{text[:start]}{new}{text[end:]}"
+
+
+def reading_state(page: int | None, sessions: int, cards: int) -> str:
+    if page is None:
+        return "- Last position: not started · sessions: 0 · cards saved: "
+        + str(cards) + "\n"
+    return f"- Last position: p. {page} · sessions: {sessions} · cards saved: {cards}\n"
+
+
+def cards_table(notes: list[dict], answers: list[dict]) -> str:
+    """The companion cards section: one row per card, notes and answers alike, in
+    reading order."""
+    rows = []
+    for note in notes:
+        quote = _one_line(note["quote"], 60) or "[figure]"
+        rows.append(
+            f"| {note['number']} | {note['page']} | {'figure' if note['figure'] else 'note'}"
+            f" | {quote.replace('|', '/')} | {note['card']} |"
+        )
+    for answer in answers:
+        question = _one_line(answer["question"], 60).replace("|", "/")
+        rows.append(f"| {answer['number']} | {answer['page']} | answer | {question} | {answer['card']} |")
+    if not rows:
+        return "Nothing kept yet.\n"
+    rows.sort(key=lambda row: int(row.split("|")[1].strip()))
+    head = "| # | Page | Kind | Of | File |\n|---|---|---|---|---|\n"
+    return head + "\n".join(rows) + "\n"
+
+
+def map_edits(path: Path, edits: dict) -> dict:
+    """Several lines of the map in one go. A key that is not the map's, or a line the
+    reader removed, is refused on its own and the rest is written; the result names
+    the lines written and, for each refused key, why."""
+    now = read(path)
+    if now is None:
+        return {"error": "The document's AGENTS.md is gone; nothing was written."}
+    written = now
+    lines: list[str] = []
+    refused: dict[str, str] = {}
+    for key, text in edits.items():
+        try:
+            written = replace_map_key(written, key, str(text))
+            lines.append(MAP_KEYS[key])
+        except ValueError as exc:
+            refused[key] = str(exc)
+    if lines:
+        path.write_text(written, encoding="utf-8")
+    return {"ok": bool(lines), "lines": lines, "refused": refused}
+
+
+EDIT_DESCRIPTION = (
+    "Writes lines of the document's map in AGENTS.md, and nothing else of the file:"
+    " `edits` maps each line's key to its new text, all in one call. Keys: "
+    + ", ".join(f"'{key}' ({label})" for key, label in MAP_KEYS.items())
+    + ". Each text replaces that line."
+)
+EDIT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "edits": {
+            "type": "object",
+            "description": "key -> the line's new text",
+            "additionalProperties": {"type": "string"},
+        }
+    },
+    "required": ["edits"],
+    "additionalProperties": False,
+}

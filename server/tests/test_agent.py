@@ -321,6 +321,8 @@ def test_the_agent_reads_the_open_book_with_tools(folder, make_pdf, import_folde
     assert {t["name"] for t in connector.tools[0]} == {
         "get_reader_state", "read_page", "get_document_map", "search_document",
         "show_equation_motion",
+        "read_agents_md",
+        "edit_agents_md",
     }
     bare = use_connector(monkeypatch, ANSWER_TURN)
     chat("no book open")

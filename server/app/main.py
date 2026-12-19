@@ -7,7 +7,7 @@ agent chat SSE endpoint. Ingestion and artifact services arrive in later phases 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .routers import agent, books, fs, preferences, providers, reader
+from .routers import agent, books, fs, memory, preferences, providers, reader
 
 app = FastAPI(title="Research4Dummies", version="0.1.0")
 
@@ -29,4 +29,5 @@ app.include_router(preferences.router)
 app.include_router(reader.router)
 app.include_router(providers.router)
 app.include_router(agent.router)
+app.include_router(memory.router)
 app.include_router(fs.router)

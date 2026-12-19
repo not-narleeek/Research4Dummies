@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import config_store, pdfs, sidecars
+from . import agents_md, config_store, pdfs, sidecars
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS books (
@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS books (
     page_count   INTEGER NOT NULL,
     added_at     TEXT NOT NULL,
     last_read_at TEXT,
-    last_page    INTEGER
+    last_page    INTEGER,
+    sessions     INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS answers (
     id          TEXT PRIMARY KEY,
@@ -49,7 +50,11 @@ CREATE TABLE IF NOT EXISTS highlights (
 """
 
 # libraries made before notes could capture figures: their notes are all of text
-MIGRATIONS = {"figure": "ALTER TABLE highlights ADD COLUMN figure INTEGER NOT NULL DEFAULT 0"}
+MIGRATIONS = {
+    "figure": "ALTER TABLE highlights ADD COLUMN figure INTEGER NOT NULL DEFAULT 0",
+    "sessions": "ALTER TABLE books ADD COLUMN sessions INTEGER NOT NULL DEFAULT 0",
+}
+SESSION_GAP_MINUTES = 30  # a reading resumed later than this is another session
 
 FIGURE_QUOTE = "[Figure]"  # the quote of a figure that holds no text
 
@@ -68,10 +73,16 @@ def _db() -> Iterator[sqlite3.Connection]:
     con = sqlite3.connect(config_store.DATA_DIR / "library.db", timeout=10)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
-    columns = {row[1] for row in con.execute("PRAGMA table_info(highlights)")}
+    tables = {
+        table: {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+        for table in ("highlights", "books")
+    }
     for column, statement in MIGRATIONS.items():
-        if column not in columns:
+        table = "books" if column == "sessions" else "highlights"
+        if column not in tables[table]:
             con.execute(statement)
+            if column == "sessions":  # a book already read has had its first session
+                con.execute("UPDATE books SET sessions = 1 WHERE last_read_at IS NOT NULL")
     try:
         with con:
             yield con
@@ -82,6 +93,43 @@ def _db() -> Iterator[sqlite3.Connection]:
 def cover_path(book_id: str, style: str = "page1") -> Path:
     """A book's cached page-1 cover, or its art cover (`style="art"`)."""
     return config_store.DATA_DIR / "covers" / f"{book_id}{'' if style == 'page1' else '.art'}.png"
+
+
+def agents_md_path(pdf_path: str | Path) -> Path:
+    """Where a book's memory lives: `AGENTS.md` in its sidecar folder."""
+    return agents_md.agents_md_path(Path(pdf_path))
+
+
+def refresh_reading_state(book_id: str) -> None:
+    """Write where the reader is into the book's AGENTS.md, when it has one."""
+    book = get_book(book_id)
+    if book is None:
+        return
+    path = agents_md_path(book["path"])
+    text = agents_md.read(path)
+    if text is None:
+        return
+    cards = len(list_highlights(book)) + len(list_answers(book))
+    path.write_text(
+        agents_md.replace_section(
+            text, "Reading state", agents_md.reading_state(book["last_page"], book["sessions"], cards)
+        ),
+        encoding="utf-8",
+    )
+
+
+def refresh_cards(book: dict) -> None:
+    """Write the book's cards into its AGENTS.md, when it has one."""
+    path = agents_md_path(book["path"])
+    text = agents_md.read(path)
+    if text is None:
+        return
+    path.write_text(
+        agents_md.replace_section(
+            text, "Companion cards", agents_md.cards_table(list_highlights(book), list_answers(book))
+        ),
+        encoding="utf-8",
+    )
 
 
 def notes_path(book: dict) -> Path:
@@ -127,6 +175,9 @@ def _book(row: sqlite3.Row) -> dict:
         "added_at": row["added_at"],
         "last_read_at": row["last_read_at"],
         "last_page": row["last_page"],
+        "sessions": row["sessions"],
+        "memory": agents_md_path(row["path"]).is_file(),
+        "agents_md_path": str(agents_md_path(row["path"])),
         "file_url": f"/api/books/{row['id']}/file",
         "cover_url": f"/api/books/{row['id']}/cover",
         "missing": not Path(row["path"]).is_file(),
@@ -208,13 +259,20 @@ def set_progress(book_id: str, page: int) -> bool:
     The page is clamped to the book's length, so a stale tab cannot leave a resume
     position past the end.
     """
+    now = _now()
     with _db() as con:
         cur = con.execute(
-            "UPDATE books SET last_page = MIN(MAX(?, 1), page_count), last_read_at = ?"
-            " WHERE id = ?",
-            (page, _now(), book_id),
+            "UPDATE books SET"
+            " sessions = sessions + (last_read_at IS NULL"
+            " OR (julianday(?1) - julianday(last_read_at)) * 1440 > ?2),"
+            " last_page = MIN(MAX(?3, 1), page_count), last_read_at = ?1"
+            " WHERE id = ?4",
+            (now, SESSION_GAP_MINUTES, page, book_id),
         )
-    return cur.rowcount > 0
+    changed = cur.rowcount > 0
+    if changed:
+        refresh_reading_state(book_id)
+    return changed
 
 
 def remove_book(book_id: str) -> bool:
@@ -339,6 +397,7 @@ def add_highlight(
             " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (highlight_id, book["id"], page, json.dumps(quads), str(card_path), created, int(figure)),
         )
+    refresh_cards(book)
     return {
         "id": highlight_id,
         "page": page,
@@ -410,6 +469,7 @@ def add_answer(
             (answer_id, book["id"], notes[0]["page"] if notes else page, str(card_path), created,
              notes[0]["id"] if notes else None),
         )
+    refresh_cards(book)
     return {
         "id": answer_id,
         "book_id": book["id"],
@@ -427,11 +487,13 @@ def add_answer(
 def remove_answer(answer_id: str) -> bool:
     """Forget an answer and delete its card; False when it is unknown."""
     with _db() as con:
-        row = con.execute("SELECT card FROM answers WHERE id = ?", (answer_id,)).fetchone()
+        row = con.execute("SELECT card, book_id FROM answers WHERE id = ?", (answer_id,)).fetchone()
         if row is None:
             return False
         con.execute("DELETE FROM answers WHERE id = ?", (answer_id,))
     Path(row["card"]).unlink(missing_ok=True)
+    if book := get_book(row["book_id"]):
+        refresh_cards(book)
     return True
 
 
@@ -447,4 +509,6 @@ def remove_highlight(book_id: str, highlight_id: str) -> bool:
         con.execute("DELETE FROM highlights WHERE id = ?", (highlight_id,))
         con.execute("UPDATE answers SET note_id = NULL WHERE note_id = ?", (highlight_id,))
     Path(row["card"]).unlink(missing_ok=True)
+    if book := get_book(book_id):
+        refresh_cards(book)
     return True
