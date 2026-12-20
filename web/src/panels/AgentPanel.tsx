@@ -218,6 +218,8 @@ export default function AgentPanel({
             return [...prev, entry];
           }),
         bookId,
+        undefined,
+        { thread: typed === undefined }, // typed by the reader, not sent by a button
       );
     } catch (e) {
       setEntries((prev) => [...prev, errorEntry(e)]);

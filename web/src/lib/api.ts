@@ -205,10 +205,23 @@ export const mapDocument = (id: string) => postJson<Memory>(`/api/books/${id}/me
 /** The link to an exported notes file (a download once it exists). */
 export const notesDownloadUrl = (id: string) => `/api/books/${id}/notes.md`;
 
-export const fetchPreferences = () => getJson<{ cover_style: CoverStyle }>("/api/preferences");
+export type Preferences = { cover_style: CoverStyle; companion: boolean };
 
-export const setCoverStyle = (cover_style: CoverStyle) =>
-  send<void>("PUT", "/api/preferences", { cover_style });
+export const fetchPreferences = () => getJson<Preferences>("/api/preferences");
+
+/** Change one preference; the ones not named stay as they are. */
+export const setPreferences = (change: Partial<Preferences>) =>
+  send<void>("PUT", "/api/preferences", change);
+
+export const setCoverStyle = (cover_style: CoverStyle) => setPreferences({ cover_style });
+
+/** The companion's one offer for a page the reader rests on: why the page is hard
+ * (`hotspot`) or a question the reader left open on it (`thread`), with the message
+ * its button sends; null when the page is not one. */
+export type Companion = { kind: "hotspot" | "thread"; page: number; text: string; message: string };
+
+export const fetchCompanion = (id: string, page: number) =>
+  getJson<Companion | null>(`/api/books/${id}/companion?page=${page}`);
 
 export const listFolder = (path?: string) =>
   getJson<FolderListing>(path ? `/api/fs?path=${encodeURIComponent(path)}` : "/api/fs");
@@ -264,11 +277,13 @@ export async function agentChat(
   onEvent: (event: AgentEvent) => void,
   bookId?: string, // the open book, whose pages the agent can read
   signal?: AbortSignal,
+  opts: { thread?: boolean } = {}, // `thread`: the reader typed the question, as against
+  // a button's, so it is left open until its answer is kept
 ): Promise<void> {
   const res = await fetch("/api/agent/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message, notes, book: bookId }),
+    body: JSON.stringify({ message, notes, book: bookId, thread: opts.thread ?? false }),
     signal,
   });
 

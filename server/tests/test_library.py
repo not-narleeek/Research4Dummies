@@ -190,9 +190,10 @@ def test_art_covers_fall_back_to_page_1_for_titles_the_fonts_cannot_set(folder, 
 
 
 def test_the_cover_mode_is_remembered():
-    assert client.get("/api/preferences").json() == {"cover_style": "page1"}
+    assert client.get("/api/preferences").json() == {"cover_style": "page1", "companion": True}
 
     assert client.put("/api/preferences", json={"cover_style": "art"}).status_code == 204
-    assert client.get("/api/preferences").json() == {"cover_style": "art"}
+    assert client.get("/api/preferences").json() == {"cover_style": "art", "companion": True}
     assert client.put("/api/preferences", json={"cover_style": "collage"}).status_code == 422
-    assert client.get("/api/preferences").json() == {"cover_style": "art"}
+    assert client.put("/api/preferences", json={}).status_code == 204
+    assert client.get("/api/preferences").json() == {"cover_style": "art", "companion": True}

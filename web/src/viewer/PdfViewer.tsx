@@ -43,6 +43,8 @@ type Props = {
   onCapture: (capture: Capture) => void;
   onLibrary: () => void;
   onOpenFile: () => void;
+  /** The page shown, whenever it changes. */
+  onPage?: (page: number) => void;
 };
 
 type Mark = { quads: Quad[]; className: string; id?: string };
@@ -92,6 +94,7 @@ export default function PdfViewer({
   onCapture,
   onLibrary,
   onOpenFile,
+  onPage,
 }: Props) {
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [page, setPage] = useState(() => clampPage(book.last_page ?? 1, book.page_count));
@@ -174,6 +177,11 @@ export default function PdfViewer({
     }, PROGRESS_DELAY);
     return () => clearTimeout(t);
   }, [book.id, page]);
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    onPage?.(page);
+  }, [page]);
 
   // Debounced reader-state reporting per contract.
   useEffect(() => {

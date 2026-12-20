@@ -49,7 +49,7 @@ def read(path: Path) -> str | None:
         return None
 
 
-def _one_line(text: str, limit: int = 160) -> str:
+def one_line(text: str, limit: int = 160) -> str:
     """A value from the document or the model, made one line that cannot open a section."""
     return re.sub(r"\s+", " ", text).strip()[:limit]
 
@@ -73,22 +73,22 @@ def _value_block(value: str, limit: int = 2500) -> list[str]:
 def render_template(title: str, author: str, page_count: int, outline: list[dict]) -> str:
     """The file as a document is first opened: what the file says of itself, and the
     rest waiting to be mapped."""
-    by = f" · {_one_line(author)}" if author else ""
+    by = f" · {one_line(author)}" if author else ""
     structure: list[str] = []
     for entry in outline:
         if entry["level"] == 1:
-            structure.append(f"{_one_line(entry['title'], 120)} (p. {entry['page']})")
+            structure.append(f"{one_line(entry['title'], 120)} (p. {entry['page']})")
         if len(structure) == 40:
             break
     if not structure:
         structure = [f"{page_count} pages, no outline in the file"]
     return "\n".join(
         [
-            TEMPLATE_HEADING + _one_line(title),
+            TEMPLATE_HEADING + one_line(title),
             NOTE,
             "",
             "## Document map",
-            f"- Type: {_one_line(title)}{by} · {page_count} pages",
+            f"- Type: {one_line(title)}{by} · {page_count} pages",
             "- Structure:",
             *(f"  - {line}" for line in structure),
             *[f"- {label}: {UNMAPPED}" for key, label in MAP_KEYS.items() if key not in ("type", "structure")],
@@ -128,6 +128,12 @@ def _key_span(section: str, label: str) -> tuple[int, int] | None:
     after = re.search(r"^(?:- |## |\s*$)", section[match.start() + 1 :], flags=re.MULTILINE)
     end = match.start() + 1 + after.start() if after else len(section)
     return match.start(), end
+
+
+def section(text: str, heading: str) -> str | None:
+    """The body of `## heading` in `text`, as it reads; None when the file has no such section."""
+    span = _section_span(text, heading)
+    return None if span is None else text[span[0]:span[1]]
 
 
 def replace_section(text: str, heading: str, body: str) -> str:
@@ -172,13 +178,13 @@ def cards_table(notes: list[dict], answers: list[dict]) -> str:
     reading order."""
     rows = []
     for note in notes:
-        quote = _one_line(note["quote"], 60) or "[figure]"
+        quote = one_line(note["quote"], 60) or "[figure]"
         rows.append(
             f"| {note['number']} | {note['page']} | {'figure' if note['figure'] else 'note'}"
             f" | {quote.replace('|', '/')} | {note['card']} |"
         )
     for answer in answers:
-        question = _one_line(answer["question"], 60).replace("|", "/")
+        question = one_line(answer["question"], 60).replace("|", "/")
         rows.append(f"| {answer['number']} | {answer['page']} | answer | {question} | {answer['card']} |")
     if not rows:
         return "Nothing kept yet.\n"

@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
 
-from .. import agents_md, bootstrap, library
+from .. import agents_md, bootstrap, companion, library
 from ..secrets import KeychainUnavailable
 from . import providers
 
@@ -44,6 +44,15 @@ async def map_document(book_id: str) -> dict:
 def cancel_mapping(book_id: str) -> None:
     if not bootstrap.cancel(book_id):
         raise HTTPException(404, "This document is not being mapped.")
+
+
+@router.get("/{book_id}/companion")
+def the_companion(book_id: str, page: int) -> dict | None:
+    """The companion's one offer for the page the reader rests on, or nothing."""
+    book = library.get_book(book_id)
+    if book is None:
+        raise HTTPException(404, f"Unknown book: {book_id}")
+    return companion.suggest(book, page)
 
 
 @router.get("/{book_id}/agents.md")

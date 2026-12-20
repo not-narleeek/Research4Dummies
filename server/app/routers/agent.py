@@ -7,7 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from .. import library, motion
+from .. import companion, library, motion
 from ..reader_state import reader_state
 from ..runtime import AgentRuntime, Conversation, image_block, message_with_notes
 from ..secrets import KeychainUnavailable
@@ -29,6 +29,7 @@ class ChatIn(BaseModel):
     message: str
     notes: list[str] = []  # ids of the saved notes the message refers to as @No.n
     book: str | None = None  # the open book, whose pages the agent can read
+    thread: bool = False  # the reader typed the question: it is left as an open thread
 
 
 class ResetIn(BaseModel):
@@ -64,6 +65,8 @@ async def chat(body: ChatIn) -> StreamingResponse:
         # The notes the message refers to travel with it (reading cards stays off the event loop).
         # The figures of the referred notes are cropped from their pages for the model to see.
         notes = await run_in_threadpool(library.referenced_notes, body.notes)
+        if body.thread and book:
+            await run_in_threadpool(companion.open_thread, book, reader_state.get().get("page") or 1, body.message)
         images, uncaptured = await run_in_threadpool(figures, notes)
         message = message_with_notes(body.message, notes, uncaptured) if body.notes else body.message
         runtime = AgentRuntime(connector, default_registry(reader_state, book), conversation_of(body.book))
@@ -113,6 +116,8 @@ def save_answer(body: AnswerIn) -> dict:
         raise HTTPException(404, f"Unknown book: {body.book}")
     if not body.question.strip() or not body.answer.strip():
         raise HTTPException(422, "An answer is kept with its question; both are empty.")
+    # kept: the question is answered, and is no longer an open thread
+    companion.close_thread(book, body.question)
     try:
         problem = motion.check_spec(body.motion) if body.motion is not None else None
         if problem:

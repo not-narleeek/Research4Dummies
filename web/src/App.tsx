@@ -10,6 +10,9 @@ import {
   fetchCurrentBook,
   fetchHighlights,
   fetchProviders,
+  fetchPreferences,
+  setPreferences,
+  fetchCompanion,
   openBook,
   mapDocument,
   removeAnswer,
@@ -20,11 +23,15 @@ import {
   type Book,
   type MotionSpec,
   type Capture,
+  type Companion,
   type Highlight,
   type ProvidersResponse,
 } from "./lib/api";
 
 type Tab = "notes" | "agent" | "settings";
+
+// ms the reader rests on a page before the companion may offer its help
+const COMPANION_DWELL = 4000;
 
 // The app is either in the library or reading one book.
 type View = { kind: "library" } | { kind: "reader"; book: Book };
@@ -43,6 +50,10 @@ export default function App() {
   const [draft, setDraft] = useState<Capture | null>(null);
   const [noteError, setNoteError] = useState<string | null>(null);
   const [jump, setJump] = useState<Jump | null>(null);
+  // the page shown, for the book it belongs to; the companion's offer on it, if any
+  const [where, setWhere] = useState<{ book: string; page: number } | null>(null);
+  const [companion, setCompanion] = useState<Companion | null>(null);
+  const [companionOn, setCompanionOn] = useState(true);
   // a note or capture for the agent: a reference put into its input, or a whole message sent at once
   const [ask, setAsk] = useState<{ mention: string; nonce: number; send?: string } | null>(null);
   const loadingHighlightsFor = useRef<string | null>(null);
@@ -55,6 +66,10 @@ export default function App() {
       .catch(() => setProviders({ active: null, providers: [] }));
   };
   useEffect(refreshProviders, []);
+
+  useEffect(() => {
+    fetchPreferences().then((p) => setCompanionOn(p.companion), () => undefined);
+  }, []);
 
   // Resume the book that was read last; a new or never-used library opens the library.
   useEffect(() => {
@@ -154,6 +169,28 @@ export default function App() {
   const pending = useMemo(() => draft && { page: draft.page, quads: draft.quads }, [draft]);
 
   const active = providers?.active ?? null;
+  const shownPage = reader && where?.book === reader.id ? where.page : null;
+
+  // The companion offers its help once the reader rests on a page, not on one flipped
+  // through; the server decides whether the page is worth an offer, and how often.
+  useEffect(() => {
+    setCompanion(null);
+    if (!reader || shownPage === null || !companionOn) return;
+    const bookId = reader.id;
+    const t = setTimeout(() => {
+      fetchCompanion(bookId, shownPage)
+        .then((offer) => setCompanion(offer))
+        .catch(() => undefined);
+    }, COMPANION_DWELL);
+    return () => clearTimeout(t);
+  }, [reader?.id, shownPage, companionOn]);
+
+  const acceptCompanion = () => {
+    if (!companion) return;
+    setCompanion(null);
+    setAsk({ mention: "", nonce: Date.now(), send: companion.message });
+    setTab("agent");
+  };
 
   return (
     <>
@@ -180,6 +217,11 @@ export default function App() {
               }}
               onLibrary={() => setView({ kind: "library" })}
               onOpenFile={() => setPicking(true)}
+              onPage={(page) =>
+                setWhere((was) =>
+                  was?.book === reader.id && was.page === page ? was : { book: reader.id, page },
+                )
+              }
             />
           </div>
           <aside className="sidebar">
@@ -203,6 +245,31 @@ export default function App() {
                 SETTINGS
               </button>
             </div>
+            {companion && (
+              <div className="companion">
+                <p className="companion-text">
+                  {companion.kind === "thread" ? (
+                    <>
+                      You left this open on p. {companion.page}: <q>{companion.text}</q>
+                    </>
+                  ) : (
+                    <>This is a page the document gets hard: {companion.text}</>
+                  )}
+                </p>
+                <div className="companion-actions">
+                  <button className="btn" onClick={acceptCompanion}>
+                    {companion.kind === "thread" ? "Take it up again" : "Explain"}
+                  </button>
+                  <button
+                    className="companion-close"
+                    aria-label="Dismiss"
+                    onClick={() => setCompanion(null)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="sidebar-body">
               <div className="sidebar-pane" hidden={tab !== "notes"}>
                 <NotesPanel
@@ -236,7 +303,14 @@ export default function App() {
               </div>
               {tab === "settings" && (
                 <div className="sidebar-pane">
-                  <SettingsPanel onChanged={refreshProviders} />
+                  <SettingsPanel
+                    onChanged={refreshProviders}
+                    companion={companionOn}
+                    onCompanion={(on) => {
+                      setCompanionOn(on);
+                      void setPreferences({ companion: on });
+                    }}
+                  />
                 </div>
               )}
             </div>

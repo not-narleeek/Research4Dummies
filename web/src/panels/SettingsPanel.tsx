@@ -17,7 +17,16 @@ const API_PROVIDERS: ApiProvider[] = ["anthropic", "glm", "openai", "custom"];
 // GLM is OpenAI-compatible; mainland endpoint by default, z.ai for international.
 const GLM_BASE_URL = "https://open.bigmodel.cn/api/paas/v4";
 
-export default function SettingsPanel({ onChanged }: { onChanged: () => void }) {
+export default function SettingsPanel({
+  onChanged,
+  companion,
+  onCompanion,
+}: {
+  onChanged: () => void;
+  /** Whether the companion offers its help on pages the document gets hard. */
+  companion: boolean;
+  onCompanion: (on: boolean) => void;
+}) {
   const [providers, setProviders] = useState<ProvidersResponse | null>(null);
 
   // API key form
@@ -193,6 +202,13 @@ export default function SettingsPanel({ onChanged }: { onChanged: () => void }) 
         <button className="btn" onClick={submitLocal} disabled={busy !== null || !localModel}>
           {busy === "local" ? "Connecting…" : "Connect"}
         </button>
+      </Section>
+
+      <Section label="WHILE READING">
+        <label className="settings-check">
+          <input type="checkbox" checked={companion} onChange={(e) => onCompanion(e.target.checked)} />
+          Offer help on the pages a document gets hard
+        </label>
       </Section>
 
       <Section label="CLAUDE SUBSCRIPTION">

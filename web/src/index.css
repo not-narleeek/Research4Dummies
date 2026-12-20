@@ -1240,3 +1240,56 @@ body {
   border-radius: 6px;
   background: #141414;
 }
+
+/* ---- Companion: one discreet offer, above the sidebar's panel ---- */
+
+.companion {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #2a2a2a;
+  background: #181612;
+}
+
+.companion-text {
+  flex: 1;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #cfc8ba;
+}
+
+.companion-text q {
+  color: #e0d8c8;
+}
+
+.companion-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.companion-close {
+  padding: 0 4px;
+  background: none;
+  border: none;
+  color: #888;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.companion-close:hover {
+  color: #ddd;
+}
+
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #ccc;
+  cursor: pointer;
+}
