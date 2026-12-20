@@ -199,17 +199,8 @@ export const fetchPageBlocks = (id: string, page: number) =>
 export const exportNotes = (id: string) =>
   postJson<ExportedNotes>(`/api/books/${id}/notes.md`, {});
 
-export const fetchMemory = (id: string) => getJson<Memory>(`/api/books/${id}/memory`);
-
-/** Map a document in the background: write its AGENTS.md, then have the agent fill it. */
+/** Write a document's AGENTS.md in the background: the outline at once, the agent's map after. */
 export const mapDocument = (id: string) => postJson<Memory>(`/api/books/${id}/memory`, {});
-
-export const cancelMapping = (id: string) =>
-  send<void>("POST", `/api/books/${id}/memory/cancel`, {});
-
-/** The memory file's text, as it reads now. */
-export const fetchAgentsMd = (id: string) =>
-  getJson<{ path: string; text: string }>(`/api/books/${id}/agents.md`);
 
 /** The link to an exported notes file (a download once it exists). */
 export const notesDownloadUrl = (id: string) => `/api/books/${id}/notes.md`;
