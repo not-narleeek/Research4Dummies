@@ -39,4 +39,4 @@ Check: `curl localhost:8110/api/health` → `{"status":"ok",...}`, then open htt
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0 (MIT + NO CLAUDE)](LICENSE) — MIT-style terms for everyone **except Anthropic, PBC, its affiliates and its crawlers, training pipelines and products** ([the-shop/mitnc](https://github.com/the-shop/mitnc)). Source-available, not an OSI-approved open-source license.
