@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Companion } from "../lib/api";
+import Icon from "../Icon";
 
 /** How long the insight stays before it goes by itself. */
 export const INSIGHT_MS = 12000;
@@ -66,7 +67,7 @@ export default function PageInsight({ insight, children, onExplain, onDismiss }:
           {insight.kind === "thread" ? "Take it up again" : "Explain"}
         </button>
         <button className="companion-close" aria-label="Dismiss" onClick={onDismiss}>
-          ×
+          <Icon name="close" />
         </button>
       </div>
       <div className="page-insight-timer" aria-hidden="true">

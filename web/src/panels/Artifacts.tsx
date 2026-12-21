@@ -10,6 +10,7 @@ import {
 } from "../lib/api";
 import ConnectionList, { connectionGroups } from "./ConnectionList";
 import EquationMotion from "./EquationMotion";
+import Icon from "../Icon";
 
 /** What the agent made of a note. An answer says which it is (`artifact`); a kept
  * connection is of the note's `connections`. */
@@ -29,11 +30,32 @@ export type ArtifactState = Record<string, string>;
 export const LOADING = "loading";
 export const artifactKey = (note: { id: string }, type: ArtifactType) => `${note.id}:${type}`;
 
-const ARTIFACTS: Record<ArtifactType, { label: string; doing: string; ask: string }> = {
-  explain: { label: "Explain", doing: "Explaining", ask: "Explain" },
-  visualize: { label: "Visualize", doing: "Visualizing", ask: "Generate visualization" },
-  connections: { label: "Connections", doing: "Finding connections", ask: "Find connections" },
-  ask: { label: "Ask", doing: "Answering", ask: "Ask the agent" },
+const ARTIFACTS: Record<
+  ArtifactType,
+  { label: string; doing: string; ask: string; empty: string; cta: string }
+> = {
+  explain: { label: "Explain", doing: "Explaining", ask: "Explain", empty: "No explanation yet", cta: "Explain passage" },
+  visualize: {
+    label: "Visualize",
+    doing: "Visualizing",
+    ask: "Generate visualization",
+    empty: "No visualization yet",
+    cta: "Visualize",
+  },
+  connections: {
+    label: "Connections",
+    doing: "Finding connections",
+    ask: "Find connections",
+    empty: "No connections yet",
+    cta: "Find connections",
+  },
+  ask: {
+    label: "Ask",
+    doing: "Answering",
+    ask: "Ask the agent",
+    empty: "No question asked about this note yet.",
+    cta: "Ask",
+  },
 };
 
 /** Which of a note's artifacts an answer is: the one it names, else read from its
@@ -101,7 +123,7 @@ function ArtifactAnswer({
             title="Delete this; the note's other answers stay"
             aria-label={`Delete the answer kept at ${when}`}
           >
-            ✕
+            <Icon name="close" />
           </button>
         </div>
       )}
@@ -156,13 +178,24 @@ function ArtifactBody({
     );
   }
   if (status === "idle") {
+    if (bare) {
+      // the centered card: a short invitation on a glow, not an empty pane
+      return (
+        <div className="artifact-empty">
+          <p className="artifact-empty-text">{ARTIFACTS[type].empty}</p>
+          {canRun && (
+            <button className="artifact-run artifact-cta" onClick={run}>
+              {ARTIFACTS[type].cta}
+            </button>
+          )}
+        </div>
+      );
+    }
     return (
       <>
-        {!bare && (
-          <p className="artifact-status">
-            {type === "ask" ? "No question asked about this note yet." : "Not generated yet."}
-          </p>
-        )}
+        <p className="artifact-status">
+          {type === "ask" ? "No question asked about this note yet." : "Not generated yet."}
+        </p>
         {canRun && <button className="artifact-run" onClick={run}>{ARTIFACTS[type].ask}</button>}
       </>
     );
@@ -188,8 +221,8 @@ function ArtifactBody({
   );
 }
 
-/** How many footnotes are shown as they are before the list waits folded for a click. */
-const FOOTNOTES_SHOWN = 5;
+/** How many sources the footnotes dock's bar names before its list waits folded for a click. */
+const FOOTNOTE_CHIPS = 3;
 
 /** A link an answer kept cites, as its markdown gives it. */
 const CITED = /\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g;
@@ -298,11 +331,12 @@ export default function Artifacts({
                 </span>
                 {status(type) === "done" && onRun && (
                   <button
-                    className="artifact-run artifact-again-btn"
+                    className="artifact-again-btn"
                     onClick={() => onRun(type, highlight)}
                     title="Ask again: another answer is kept beside this one"
+                    aria-label={`${ARTIFACTS[type].label} again`}
                   >
-                    ↻ {ARTIFACTS[type].label} again
+                    <Icon name="redo" />
                   </button>
                 )}
               </div>
@@ -316,13 +350,28 @@ export default function Artifacts({
         {(onAsk || extra || footnotes.length > 0) && (
           <footer className="artifact-rail">
             {footnotes.length > 0 && (
-              // a few are shown as they are; many would take the panes' room, and open on a click
+              // a dock: its bar names the sources and shows a few of them; the list opens on a click
               <details
                 className="artifact-footnotes"
-                open={footOpen ?? footnotes.length <= FOOTNOTES_SHOWN}
+                open={footOpen ?? false}
                 onToggle={(e) => setFootOpen(e.currentTarget.open)}
               >
-                <summary className="artifact-foot-label">Footnotes · {footnotes.length}</summary>
+                <summary className="artifact-foot-label">
+                  <span className="artifact-foot-chevron" aria-hidden="true">
+                    <Icon name="chevron-down" />
+                  </span>
+                  <span className="artifact-foot-name">Footnotes · {footnotes.length}</span>
+                  <span className="artifact-foot-chips">
+                    {footnotes.slice(0, FOOTNOTE_CHIPS).map((f) => (
+                      <span className="artifact-foot-chip" key={f.url}>
+                        {f.text}
+                      </span>
+                    ))}
+                    {footnotes.length > FOOTNOTE_CHIPS && (
+                      <span className="artifact-foot-chip artifact-foot-more">+{footnotes.length - FOOTNOTE_CHIPS}</span>
+                    )}
+                  </span>
+                </summary>
                 <ul className="artifact-foot-list">
                   {footnotes.map((f) => (
                     <li key={f.url} className="artifact-foot">
@@ -338,10 +387,10 @@ export default function Artifacts({
             <div className="artifact-bar">
               {onAsk && (
                 <button className="artifact-run artifact-ask" onClick={() => onAsk(highlight)}>
-                  Ask about this note ↗
+                  Ask about this note
                 </button>
               )}
-              {extra}
+              <div className="artifact-bar-end">{extra}</div>
             </div>
           </footer>
         )}

@@ -426,6 +426,11 @@ export default function AgentPanel({
   return (
     <div className="panel-agent">
       <div className="agent-log" ref={logRef}>
+        {entries.length === 0 && (
+          <p className="agent-empty">
+            Nothing asked yet. Write below, or select a passage on the page and choose Explain.
+          </p>
+        )}
         {entries.map((entry, i) => {
           if (entry.kind === "user")
             return (
@@ -515,7 +520,9 @@ export default function AgentPanel({
                     <span className="note-head">
                       @No.{highlight.number} · P: {highlight.page}
                     </span>
-                    <span className="note-quote">{highlight.quote}</span>
+                    <span className="note-quote">
+                      <span className="marked">{highlight.quote}</span>
+                    </span>
                     {highlight.thought && <span className="note-thought">{highlight.thought}</span>}
                   </li>
                 ))}

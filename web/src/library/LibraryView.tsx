@@ -10,6 +10,7 @@ import {
 } from "../lib/api";
 import PathPicker from "./PathPicker";
 import Toast from "../Toast";
+import Icon from "../Icon";
 
 type Props = {
   onOpen: (book: Book) => void;
@@ -149,7 +150,7 @@ export default function LibraryView({ onOpen, onBackToReading, onPickFile }: Pro
           )}
         </h1>
         <span className="library-tools">
-          <label className="library-covers mono">
+          <label className="library-covers">
             Covers:{" "}
             <select
               className="library-cover-select"
@@ -305,7 +306,7 @@ function BookCard({
         title="Remove from library"
         aria-label={`Remove ${displayTitle(book.title)} from the library`}
       >
-        ✕
+        <Icon name="close" />
       </button>
     </li>
   );

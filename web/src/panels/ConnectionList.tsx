@@ -5,6 +5,7 @@ import {
   type ConnectionGroup,
   type ConnectionItem,
 } from "../lib/api";
+import Icon from "../Icon";
 
 const LABEL: Record<ConnectionGroup, string> = {
   echoes: "Echoes",
@@ -105,7 +106,7 @@ export default function ConnectionList({
                 aria-label={`Delete connection ${(item as Connection).number}`}
                 onClick={() => onRemove(item as Connection)}
               >
-                ✕
+                <Icon name="close" />
               </button>
             )}
           </li>

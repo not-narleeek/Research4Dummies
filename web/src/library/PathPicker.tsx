@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listFolder, type FolderListing } from "../lib/api";
+import Icon from "../Icon";
 
 type Props = {
   /** "folder": navigate, then confirm the folder shown. "file": click a PDF to pick it. */
@@ -100,7 +101,7 @@ export default function PathPicker({ mode, title, submitLabel, onSubmit, onClose
               disabled={busy}
               title={parent}
             >
-              ↑ Up one level
+              <Icon name="arrow-up" /> Up one level
             </button>
           )}
           {folders.map((entry) => (
@@ -113,7 +114,7 @@ export default function PathPicker({ mode, title, submitLabel, onSubmit, onClose
               title={entry.path}
             >
               <span className="picker-mark" aria-hidden="true">
-                ▸
+                <Icon name="caret-right" />
               </span>{" "}
               {entry.name}
             </button>

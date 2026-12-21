@@ -7,6 +7,7 @@ import NotesPanel from "./panels/NotesPanel";
 import PageInsight from "./panels/PageInsight";
 import LibraryView from "./library/LibraryView";
 import PathPicker from "./library/PathPicker";
+import Icon from "./Icon";
 import {
   artifactKey,
   LOADING,
@@ -469,8 +470,8 @@ export default function App() {
       )}
       {reader && prefs && (
         <div className="app-root">
-          {/* the notes are a drawer over the page, opened on demand: the page has the
-              whole width otherwise. It stays mounted, so a capture's state and an
+          {/* the notes are a drawer over the page's right, opened on demand: the page
+              has the whole width otherwise. It stays mounted, so a capture's state and an
               export's notice survive its being closed. */}
           <aside className="notes-drawer" ref={drawerRef} aria-label="Notes" hidden={!notesOpen}>
             <div className="sidebar-pane">
@@ -571,7 +572,7 @@ export default function App() {
               <header className="side-sheet-head">
                 <span>Agent</span>
                 <button className="btn side-sheet-close" onClick={() => setSheet(null)} aria-label="Close">
-                  ✕
+                  <Icon name="close" />
                 </button>
               </header>
                 <div className="sidebar-pane">
@@ -595,7 +596,7 @@ export default function App() {
                 <header className="side-sheet-head">
                   <span>Settings</span>
                   <button className="btn side-sheet-close" onClick={() => setSheet(null)} aria-label="Close">
-                    ✕
+                    <Icon name="close" />
                   </button>
                 </header>
                 <div className="sidebar-pane">

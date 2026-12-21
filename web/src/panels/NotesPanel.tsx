@@ -15,6 +15,7 @@ import EquationMotion from "./EquationMotion";
 import Latex from "./Latex";
 import Artifacts, { type ArtifactState, type ArtifactType } from "./Artifacts";
 import Toast from "../Toast";
+import Icon from "../Icon";
 
 export type CaptureAction = "explain" | "visualize" | "ask";
 
@@ -64,7 +65,7 @@ function AnswerCard({ answer, onRemove }: { answer: Answer; onRemove: () => void
           title="Delete this answer"
           aria-label={`Delete answer ${answer.number}`}
         >
-          ✕
+          <Icon name="close" />
         </button>
       </div>
       <div className="agent-md">
@@ -96,7 +97,7 @@ function NoteText({ quote, thought }: { quote: string; thought: string }) {
   return (
     <>
       <span ref={quoteRef} className={`note-quote${full ? "" : " clamp"}`}>
-        {quote}
+        <span className="marked">{quote}</span>
       </span>
       {thought && (
         <span ref={thoughtRef} className={`note-thought${full ? "" : " clamp"}`}>
@@ -234,13 +235,19 @@ export default function NotesPanel({
                 ? "EQUATION ON PAGE"
                 : "NOTE OF PAGE"}{" "}
             {draft.page}
-            {draft.math && draft.latex
-              ? checkingLatex
-                ? " · CHECKING THE TRANSCRIPTION…"
-                : draft.latex_by === "agent"
-                  ? " · CHECKED BY THE AGENT"
-                  : " · NOT CHECKED"
-              : ""}
+            {draft.math && draft.latex && (
+              <span
+                className={`capture-state${
+                  checkingLatex ? "" : draft.latex_by === "agent" ? " capture-state-ok" : " capture-state-warn"
+                }`}
+              >
+                {checkingLatex
+                  ? " · CHECKING THE TRANSCRIPTION…"
+                  : draft.latex_by === "agent"
+                    ? " · CHECKED BY THE AGENT"
+                    : " · NOT CHECKED"}
+              </span>
+            )}
           </header>
           {draft.math && draft.latexTrouble && (
             <p className="note-trouble">{draft.latexTrouble} The text layer's reading is kept.</p>
@@ -248,7 +255,9 @@ export default function NotesPanel({
           {draft.math && draft.latex ? (
             <Latex tex={draft.latex} />
           ) : (
-            <blockquote className="capture-quote">{draft.quote}</blockquote>
+            <blockquote className="capture-quote">
+              <span className="marked">{draft.quote}</span>
+            </blockquote>
           )}
           <textarea
             ref={inputRef}
@@ -414,7 +423,7 @@ export default function NotesPanel({
                   title="Go to this passage"
                 >
                   <span className="note-meta">
-                    <span className={`note-pill note-pill-${highlight.figure ? "figure" : highlight.math ? "math" : "text"}`}>
+                    <span className="note-pill">
                       {highlight.figure
                         ? "Figure"
                         : highlight.math
@@ -479,7 +488,7 @@ export default function NotesPanel({
                   title="Delete this note"
                   aria-label={`Delete note ${highlight.number}`}
                 >
-                  ✕
+                  <Icon name="close" />
                 </button>
                 <Artifacts
                   highlight={highlight}

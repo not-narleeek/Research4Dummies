@@ -23,6 +23,7 @@ import {
 } from "../lib/api";
 import NotePopover from "./NotePopover";
 import type { ArtifactState, ArtifactType } from "../panels/Artifacts";
+import Icon from "../Icon";
 
 /** A formula set inside a sentence, as laid out on its page: what the pointer rests
  * on by itself, apart from the sentence around it. */
@@ -1096,10 +1097,10 @@ export default function PdfViewer({
     return (
       <div className="viewer-status viewer-error">
         {error}{" "}
-        <button className="viewer-nav" onClick={onLibrary}>
+        <button className="btn" onClick={onLibrary}>
           Library
         </button>
-        <button className="viewer-nav" onClick={() => location.reload()}>
+        <button className="btn" onClick={() => location.reload()}>
           Retry
         </button>
       </div>
@@ -1117,9 +1118,6 @@ export default function PdfViewer({
       onDragStart={(e) => e.preventDefault()}
     >
       <div className="viewer-bar">
-        <button className="viewer-nav" onClick={onLibrary} title="Back to the library">
-          Library
-        </button>
         <span className="viewer-title" title={book.title}>
           {book.title}
           {book.author && <span className="viewer-author"> · {book.author}</span>}
@@ -1127,70 +1125,77 @@ export default function PdfViewer({
         <span className="viewer-indicator mono">
           p. {page} of {pageCount}
         </span>
-        <span className="viewer-controls">
-          <button
-            onClick={() => setPage(clampPage(page - pageStep, pageCount))}
-            title="Previous page"
-          >
-            ←
+        {/* the bar's right end: back to the library, the page and zoom in one segment,
+            then the document's tools in another; a tool that is open is lit */}
+        <div className="viewer-end">
+          <button className="viewer-ghost" onClick={onLibrary} title="Back to the library">
+            <Icon name="arrow-left" /> Library
           </button>
-          <span className="mono">{mode}</span>
-          <button
-            onClick={() => setPage(clampPage(page + pageStep, pageCount))}
-            title="Next page"
-          >
-            →
+          <div className="viewer-seg" role="group" aria-label="Pages and zoom">
+            <button
+              onClick={() => setPage(clampPage(page - pageStep, pageCount))}
+              title="Previous page"
+              aria-label="Previous page"
+            >
+              <Icon name="arrow-left" />
+            </button>
+            <span className="viewer-seg-read mono viewer-seg-mode">{mode}</span>
+            <button
+              onClick={() => setPage(clampPage(page + pageStep, pageCount))}
+              title="Next page"
+              aria-label="Next page"
+            >
+              <Icon name="arrow-right" />
+            </button>
+            <button
+              onClick={() => setMode((m) => (m === "single" ? "double" : "single"))}
+              title="Toggle page mode"
+            >
+              {mode === "single" ? "2-up" : "1-up"}
+            </button>
+            <button onClick={() => setZoom((z) => Math.max(0.25, z / ZOOM_STEP))} title="Zoom out">
+              −
+            </button>
+            <span className="viewer-seg-read mono viewer-seg-zoom">{zoomPct}%</span>
+            <button onClick={() => setZoom((z) => Math.min(6, z * ZOOM_STEP))} title="Zoom in">
+              +
+            </button>
+            <button onClick={() => setZoom(1)} title="Fit width">
+              fit
+            </button>
+          </div>
+          <button className="viewer-ghost" onClick={onOpenFile} title="Open another PDF">
+            Open…
           </button>
-          <button
-            onClick={() => setMode((m) => (m === "single" ? "double" : "single"))}
-            title="Toggle page mode"
-          >
-            {mode === "single" ? "2-up" : "1-up"}
-          </button>
-          <button onClick={() => setZoom((z) => Math.max(0.25, z / ZOOM_STEP))} title="Zoom out">
-            −
-          </button>
-          <span className="mono">{zoomPct}%</span>
-          <button onClick={() => setZoom((z) => Math.min(6, z * ZOOM_STEP))} title="Zoom in">
-            +
-          </button>
-          <button onClick={() => setZoom(1)} title="Fit width">
-            fit
-          </button>
-        </span>
-        <button className="viewer-nav" onClick={onOpenFile} title="Open another PDF">
-          Open…
-        </button>
-        <span className="viewer-controls">
-          <button
-            className={`viewer-nav viewer-tool${notesOpen ? " on" : ""}`}
-            onClick={onNotes}
-            title="The notes of this document (N)"
-            aria-pressed={notesOpen}
-          >
-            Notes{notesCount > 0 ? ` (${notesCount})` : ""}
-          </button>
-          <button
-            className={`viewer-nav viewer-tool${sheet === "agent" ? " on" : ""}`}
-            onClick={() => onSheet(sheet === "agent" ? null : "agent")}
-            title="The agent's conversation"
-            aria-pressed={sheet === "agent"}
-          >
-            Agent
-          </button>
-          <button
-            className={`viewer-nav viewer-tool viewer-gear${sheet === "settings" ? " on" : ""}`}
-            onClick={() => onSheet(sheet === "settings" ? null : "settings")}
-            title="Settings"
-            aria-label="Settings"
-            aria-pressed={sheet === "settings"}
-          >
-<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-          </button>
-        </span>
+          <div className="viewer-seg" role="group" aria-label="Document tools">
+            <button
+              className={`viewer-tool${notesOpen ? " on" : ""}`}
+              onClick={onNotes}
+              title="The notes of this document (N)"
+              aria-pressed={notesOpen}
+            >
+              Notes
+              {notesCount > 0 && <span className="viewer-count">{notesCount}</span>}
+            </button>
+            <button
+              className={`viewer-tool${sheet === "agent" ? " on" : ""}`}
+              onClick={() => onSheet(sheet === "agent" ? null : "agent")}
+              title="The agent's conversation"
+              aria-pressed={sheet === "agent"}
+            >
+              Agent
+            </button>
+            <button
+              className={`viewer-tool viewer-gear${sheet === "settings" ? " on" : ""}`}
+              onClick={() => onSheet(sheet === "settings" ? null : "settings")}
+              title="Settings"
+              aria-label="Settings"
+              aria-pressed={sheet === "settings"}
+            >
+              <Icon name="settings" />
+            </button>
+          </div>
+        </div>
       </div>
       <div
         className="viewer-scroll"

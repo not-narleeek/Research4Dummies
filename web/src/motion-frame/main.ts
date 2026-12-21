@@ -7,14 +7,18 @@ import { Parser } from "expr-eval";
 import { element, fmt, svg } from "./dom";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import "@fontsource-variable/source-sans-3/wght.css";
+import "@fontsource/source-code-pro/latin-400.css";
 import "./motion.css";
 import type { FromFrame, MotionSpec, MotionSymbol, ToFrame } from "../lib/motion";
 import { showPhase } from "./phase";
 
 const SAMPLES = 120;
 const SWEEP_SECONDS = 4; // one run of the moving variable from end to end
-const W = 320;
-const H = 200;
+/* the plot's box, in CSS pixels: it takes the width of its frame and the height its
+   card gives it (read at each draw); these are what it is until it is laid out */
+let W = 320;
+let H = 200;
 const PAD = { left: 44, right: 10, top: 10, bottom: 24 };
 
 const root = document.getElementById("root")!;
@@ -89,7 +93,6 @@ function show(spec: MotionSpec) {
 
   // the plot
   const plot = svg("svg", "motion-plot");
-  plot.setAttribute("viewBox", `0 0 ${W} ${H}`);
   plot.setAttribute("role", "img");
   const ticksY = Array.from({ length: 5 }, () => {
     const g = svg("g");
@@ -106,21 +109,37 @@ function show(spec: MotionSpec) {
     return text;
   });
   const axis = svg("line", "motion-axis");
+  // the curve is the pen's blue, one flat stroke (motion.css): a gradient along it
+  // would say the colour means something, and it does not
   const curve = svg("path", "motion-curve");
   const guideX = svg("line", "motion-guide");
   const guideY = svg("line", "motion-guide");
   const dot = svg("circle", "motion-dot");
   dot.setAttribute("r", "4.5");
   plot.append(...ticksY, ...ticksX, axis, curve, guideX, guideY, dot);
-  // what the expression gives now, above the plot: the plot's own top is the tick labels'
-  const readout = element("div", "motion-readout");
-  figure.append(readout, plot);
+  // what the expression gives now: a badge on a line of its own over the plot's top
+  // the value never gives way in a narrow frame: the name is what shortens
+  const readout = element("span", "motion-readout");
+  const readoutName = element("span", "motion-readout-name");
+  const readoutValue = element("span", "motion-readout-value");
+  readout.append(readoutName, readoutValue);
+  const stage = element("div", "motion-stage");
+  stage.append(readout, plot);
+  figure.append(stage);
 
   // the sliders, the moving one first with its run button
   const list = element("ol", "motion-sliders");
   const ordered = [moving, ...symbols.filter((s) => s !== moving)];
   let sweep = 0; // 0..1 of the run; halfway the moving variable is at its max
   const render = () => {
+    // the plot is drawn in the pixels it occupies, so it fills its card's width
+    const w = plot.clientWidth;
+    const h = plot.clientHeight;
+    if (w > 0 && h > 0 && (w !== W || h !== H)) {
+      W = w;
+      H = h;
+      plot.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    }
     const ys: number[] = [];
     for (let i = 0; i <= SAMPLES; i++) ys.push(at(x0 + ((x1 - x0) * i) / SAMPLES));
     const finite = ys.filter((y) => Number.isFinite(y));
@@ -156,6 +175,8 @@ function show(spec: MotionSpec) {
       text.setAttribute("x", String(PAD.left - 6));
       text.setAttribute("y", String(sy(low + ((high - low) * i) / 4) + 3));
       text.textContent = fmt(low + ((high - low) * i) / 4);
+      // the x labels follow the box too: they sit in its bottom padding, whatever its height
+      ticksX[i].setAttribute("y", String(H - 8));
       ticksX[i].setAttribute("x", String(sx(x0 + ((x1 - x0) * i) / 4)));
       ticksX[i].textContent = fmt(x0 + ((x1 - x0) * i) / 4);
     }
@@ -170,7 +191,9 @@ function show(spec: MotionSpec) {
     setLine(guideY, PAD.left, sy(now), sx(here), sy(now));
     dot.setAttribute("cx", String(sx(here)));
     dot.setAttribute("cy", String(sy(now)));
-    readout.textContent = `${spec.readout || "value"} = ${fmt(now)}`;
+    readout.title = `${spec.readout || "value"} = ${fmt(now)}`;
+    readoutName.textContent = `${spec.readout || "value"} =`;
+    readoutValue.textContent = fmt(now);
     for (const item of list.children) {
       const row = item as HTMLElement;
       const symbol = ordered[Number(row.dataset.index)];
@@ -180,36 +203,42 @@ function show(spec: MotionSpec) {
   };
 
   ordered.forEach((symbol, index) => {
-    const row = element("li", "motion-slider");
+    // the moving variable is the deck's hero row; the parameters are chips beneath it
+    const row = element("li", `motion-slider ${symbol === moving ? "motion-hero" : "motion-chip"}`);
     row.dataset.index = String(index);
     let button: HTMLButtonElement | null = null;
     if (symbol === moving) {
       button = element("button", "motion-play", "▶");
       button.type = "button";
       button.title = `Set ${symbol.label} in movement`;
+      button.setAttribute("aria-label", `Set ${symbol.label} in movement`);
+      button.setAttribute("aria-pressed", "false");
       button.addEventListener("click", () => {
         if (raf !== null) stop(); else start();
       });
-    } else {
-      row.append(element("span", "motion-play"));
     }
     const label = element("label", "motion-label");
     label.htmlFor = `motion-${symbol.name}`;
+    const badge = element("span", "motion-symbol", symbol.name);
     const name = element("span", "motion-name", symbol.label);
     const output = element("output");
+    output.htmlFor = `motion-${symbol.name}`;
     const input = element("input");
     input.type = "range";
     input.id = `motion-${symbol.name}`;
     input.min = String(symbol.min);
     input.max = String(symbol.max);
     input.step = String((symbol.max - symbol.min) / 200);
-    input.setAttribute("aria-label", symbol.label);
+    input.setAttribute("aria-label", `${symbol.name}: ${symbol.label}`);
     input.addEventListener("input", () => {
       if (symbol === moving) stop();
       values[symbol.name] = Number(input.value);
       render();
     });
-    label.append(name, output);
+    // one line: the symbol in a badge, its name in full, its value at the right
+    const head = element("span", "motion-chip-head");
+    head.append(badge, name, output);
+    label.append(head);
     if (button) row.append(button);
     row.append(label, input);
     list.append(row);
@@ -253,6 +282,8 @@ function show(spec: MotionSpec) {
   render();
   stop();
   reportHeight();
+  // the card's width is the plot's: a draw again once it changes
+  new ResizeObserver(() => render()).observe(plot);
 }
 
 window.addEventListener("message", (event: MessageEvent<ToFrame>) => {

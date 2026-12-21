@@ -367,12 +367,15 @@ export default function SettingsPanel({
                     </label>
                   ))}
                 </div>
-                <input
-                  className="field"
-                  placeholder={api.model ? `model, e.g. ${api.model}` : "model, as the endpoint names it"}
-                  value={apiModel}
-                  onChange={(e) => setApiModel(e.target.value)}
-                />
+                <label className="field-block">
+                  <span className="field-label">Model</span>
+                  <input
+                    className="field"
+                    placeholder={api.model ? `model, e.g. ${api.model}` : "model, as the endpoint names it"}
+                    value={apiModel}
+                    onChange={(e) => setApiModel(e.target.value)}
+                  />
+                </label>
                 {apiProvider === "glm" ? (
                   <select
                     className="field"
@@ -387,20 +390,26 @@ export default function SettingsPanel({
                     ))}
                   </select>
                 ) : apiProvider === "custom" ? (
+                  <label className="field-block">
+                    <span className="field-label">Base URL</span>
+                    <input
+                      className="field"
+                      placeholder="base_url (OpenAI-compatible)"
+                      value={apiBaseUrl}
+                      onChange={(e) => setApiBaseUrl(e.target.value)}
+                    />
+                  </label>
+                ) : null}
+                <label className="field-block">
+                  <span className="field-label">API key</span>
                   <input
                     className="field"
-                    placeholder="base_url (OpenAI-compatible)"
-                    value={apiBaseUrl}
-                    onChange={(e) => setApiBaseUrl(e.target.value)}
+                    type="password"
+                    placeholder="api key"
+                    value={apiKey}
+                    onChange={(e) => setApiKey(e.target.value)}
                   />
-                ) : null}
-                <input
-                  className="field"
-                  type="password"
-                  placeholder="api key"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                />
+                </label>
                 <div className="settings-actions">
                   <button className="btn" type="submit" disabled={busy !== null || !apiKey.trim() || !apiModel.trim()}>
                     {busy === "api-key" ? "Connecting…" : "Connect"}
@@ -414,18 +423,24 @@ export default function SettingsPanel({
 
             {type === "local" && open === type && (
               <form className="settings-form" onSubmit={(e) => { e.preventDefault(); submitLocal(); }}>
-                <input
-                  className="field"
-                  placeholder="base_url, e.g. http://localhost:11434/v1"
-                  value={localBaseUrl}
-                  onChange={(e) => setLocalBaseUrl(e.target.value)}
-                />
-                <input
-                  className="field"
-                  placeholder="model, e.g. llama3"
-                  value={localModel}
-                  onChange={(e) => setLocalModel(e.target.value)}
-                />
+                <label className="field-block">
+                  <span className="field-label">Base URL</span>
+                  <input
+                    className="field"
+                    placeholder="base_url, e.g. http://localhost:11434/v1"
+                    value={localBaseUrl}
+                    onChange={(e) => setLocalBaseUrl(e.target.value)}
+                  />
+                </label>
+                <label className="field-block">
+                  <span className="field-label">Model</span>
+                  <input
+                    className="field"
+                    placeholder="model, e.g. llama3"
+                    value={localModel}
+                    onChange={(e) => setLocalModel(e.target.value)}
+                  />
+                </label>
                 <div className="settings-actions">
                   <button className="btn" type="submit" disabled={busy !== null || !localModel.trim() || !localBaseUrl.trim()}>
                     {busy === "local" ? "Connecting…" : "Connect"}
@@ -540,13 +555,16 @@ export default function SettingsPanel({
             void saveS2Key();
           }}
         >
-          <input
-            className="field"
-            type="password"
-            placeholder={prefs?.s2_key_set ? "Replace with another key" : "api key"}
-            value={s2KeyInput}
-            onChange={(e) => setS2KeyInput(e.target.value)}
-          />
+          <label className="field-block">
+            <span className="field-label">API key</span>
+            <input
+              className="field"
+              type="password"
+              placeholder={prefs?.s2_key_set ? "Replace with another key" : "api key"}
+              value={s2KeyInput}
+              onChange={(e) => setS2KeyInput(e.target.value)}
+            />
+          </label>
           <button className="btn" type="submit" disabled={busy !== null || !s2KeyInput.trim()}>
             {busy === "s2" ? "Saving…" : prefs?.s2_key_set ? "Replace key" : "Save key"}
           </button>

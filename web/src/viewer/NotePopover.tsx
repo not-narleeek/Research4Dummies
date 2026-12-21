@@ -1,5 +1,6 @@
 import { useEffect, useState, type Ref } from "react";
 import Latex from "../panels/Latex";
+import Icon from "../Icon";
 import Artifacts, { type ArtifactState, type ArtifactType } from "../panels/Artifacts";
 import { highlightCropUrl, FIGURE_QUOTE, type Answer, type Connection, type Highlight } from "../lib/api";
 
@@ -46,6 +47,7 @@ export default function NotePopover({
   onDeleteConnection,
 }: Props) {
   const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(false); // the source capsule, opened to read a long quote
   const [commenting, setCommenting] = useState(false);
   const [comment, setComment] = useState(highlight.thought ?? "");
   const [commentTrouble, setCommentTrouble] = useState<string | null>(null);
@@ -61,6 +63,8 @@ export default function NotePopover({
   const asImage = highlight.figure || (highlight.math && highlight.latex === null);
   const what = highlight.latex ?? highlight.quote;
   const checked = highlight.math && highlight.latex !== null;
+  // a long passage waits folded in the source capsule; a click reads it whole
+  const longQuote = highlight.quote.length > 160 && !asImage;
 
   const copy = async () => {
     try {
@@ -88,13 +92,14 @@ export default function NotePopover({
     <div className="note-pop" ref={ref} aria-label={`Note ${highlight.number}`}>
       <header className="note-pop-top">
         <div className="note-pop-bar">
+          <span className="note-pop-dot" aria-hidden="true" />
           <span className="note-pop-kind">NOTE</span>
           <span className="note-pop-id">
             No. {highlight.number} · p. {highlight.page}
           </span>
           {checked && (
             <span
-              className={`note-pill ${highlight.latex_by === "agent" ? "note-pill-ok" : "note-pill-warn"}`}
+              className={`note-pill note-pop-pill ${highlight.latex_by === "agent" ? "note-pill-ok" : "note-pill-warn"}`}
               title={
                 highlight.latex_by === "agent"
                   ? "The agent checked the transcription against the page"
@@ -105,15 +110,37 @@ export default function NotePopover({
             </span>
           )}
           <span className="note-pop-bar-end">
-            <button className="note-pop-link" onClick={onOpen} title="Show this note in the notes drawer">
-              Open in Notes ↗
+            <button className="note-pop-icon" onClick={onOpen} aria-label="Locate in Notes" title="Locate in Notes">
+              <Icon name="arrow-up-right" />
             </button>
-            <button className="note-pop-close" onClick={onClose} aria-label="Close" title="Close (Esc)">
-              ✕
+            <button
+              className="note-pop-icon"
+              onClick={() => void copy()}
+              aria-label={copied ? "Copied" : "Copy"}
+              title={copied ? "Copied" : "Copy"}
+            >
+              <Icon name={copied ? "check" : "copy"} />
+            </button>
+            <button className="note-pop-icon note-pop-close" onClick={onClose} aria-label="Close" title="Close (Esc)">
+              <Icon name="close" />
             </button>
           </span>
         </div>
-        <div className="note-pop-source">
+        <div
+          className={`note-pop-source${longQuote ? " is-long" : ""}${expanded ? " is-open" : ""}`}
+          onClick={() => setExpanded((open) => !open)}
+          // a long source opens from the keyboard too
+          onKeyDown={(e) => {
+            if (longQuote && (e.key === "Enter" || e.key === " ")) {
+              e.preventDefault();
+              setExpanded((open) => !open);
+            }
+          }}
+          role={longQuote ? "button" : undefined}
+          tabIndex={longQuote ? 0 : undefined}
+          aria-expanded={longQuote ? expanded : undefined}
+          title={longQuote ? (expanded ? "Fold" : "Read the whole passage") : undefined}
+        >
           {asImage ? (
             <img
               className="note-pop-crop"
@@ -123,10 +150,18 @@ export default function NotePopover({
           ) : highlight.math && highlight.latex !== null ? (
             <Latex tex={highlight.latex} />
           ) : highlight.quote !== FIGURE_QUOTE ? (
-            <blockquote className="note-pop-quote">{highlight.quote}</blockquote>
+            <blockquote className="note-pop-quote">
+              <span className="marked">{highlight.quote}</span>
+            </blockquote>
           ) : null}
         </div>
-        {highlight.thought && <p className="note-pop-thought">{highlight.thought}</p>}
+        {highlight.thought ? (
+          <p className="note-pop-thought">{highlight.thought}</p>
+        ) : !commenting ? (
+          <button className="note-pop-add" onClick={() => setCommenting(true)}>
+            + Add comment
+          </button>
+        ) : null}
       </header>
       <Artifacts
         layout="split"
@@ -140,12 +175,11 @@ export default function NotePopover({
         onDeleteConnection={onDeleteConnection}
         extra={
           <>
-            <button className="artifact-run" onClick={() => void copy()}>
-              {copied ? "Copied" : "Copy"}
-            </button>
-            <button className="artifact-run" onClick={() => setCommenting(true)} disabled={commenting}>
-              {highlight.thought ? "Edit comment" : "Add comment"}
-            </button>
+            {!commenting && (
+              <button className="artifact-run artifact-quiet" onClick={() => setCommenting(true)}>
+                {highlight.thought ? "Edit comment" : "Add comment"}
+              </button>
+            )}
             {commenting && (
               <form
                 className="note-pop-comment"

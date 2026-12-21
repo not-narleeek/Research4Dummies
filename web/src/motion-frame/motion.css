@@ -1,149 +1,245 @@
-/* The equation-in-movement plot, inside its frame. The frame has no origin of its
-   own, so it carries the app's dark ground itself. */
+/* The equation-in-movement plot, inside its frame. The frame has no origin of its own
+   and cannot read the app's tokens.css, so it carries the values it needs of the same
+   system (tokens.css; DESIGN.md): the warm graphite ground, the marker's gold for what
+   moves, the pen's blue for the curve. Nothing glows: a plot is read, not lit. */
 
 html,
 body {
   margin: 0;
-  background: #141414;
-  color: #ddd;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: transparent;
+  color: oklch(0.93 0.006 85);
+  font-family: "Source Sans 3 Variable", system-ui, sans-serif;
 }
 
 .motion {
+  --bg-0: oklch(0.175 0.005 80);
+  --bg-1: oklch(0.205 0.005 80);
+  --bg-2: oklch(0.24 0.005 80);
+  --bg-3: oklch(0.285 0.005 80);
+  --line: oklch(0.31 0.006 80);
+  --line-strong: oklch(0.52 0.006 80);
+  --ink: oklch(0.93 0.006 85);
+  --ink-2: oklch(0.78 0.008 85);
+  --ink-3: oklch(0.68 0.008 85);
+  --accent: oklch(0.8 0.14 84);
+  --pen: oklch(0.76 0.075 240);
+  --err: oklch(0.7 0.15 25);
+  --marker-rgb: 250 204 21;
+  --font-ui: "Source Sans 3 Variable", system-ui, sans-serif;
+  --font-mono: "Source Code Pro", ui-monospace, "SF Mono", Menlo, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --r-xs: 3px;
+  --r: 4px;
   margin: 0;
   padding: 8px 10px 10px;
-  background: #141414;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-xs);
+  line-height: 1.4;
 }
 
 .motion-title {
-  font-size: 12px;
-  color: #ccc;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
 }
 
 .motion-expression {
-  margin: 6px 0 2px;
+  margin: 4px 0 2px;
   overflow-x: auto;
-  color: #ddd;
-  font-size: 13px;
+  color: var(--ink);
+  font-size: var(--text-sm);
   text-align: center;
+}
+
+.motion-stage {
+  position: relative;
+  /* a line over the plot's top for the badge of the current value */
+  padding-top: 20px;
 }
 
 .motion-plot {
   display: block;
   width: 100%;
-  /* the plot keeps its frame and never more than this much of the card it is in */
-  height: min(170px, 46vw);
+  /* as wide as the frame, and this tall: the drawing follows its box */
+  height: 96px;
+  margin-bottom: 6px;
+  overflow: visible;
 }
 
 .motion-grid {
-  stroke: #242424;
+  stroke: rgb(255 255 255 / 0.07);
   stroke-width: 1;
 }
 
 .motion-axis {
-  stroke: #444;
+  stroke: rgb(255 255 255 / 0.18);
   stroke-width: 1;
 }
 
 .motion-tick {
-  fill: #777;
-  font-size: 10px;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  fill: var(--ink-3);
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .motion-curve {
   fill: none;
-  stroke: #6fb3e0;
+  stroke: var(--pen);
   stroke-width: 2;
+  stroke-linecap: round;
   stroke-linejoin: round;
 }
 
 .motion-guide {
-  stroke: #e0b76f;
+  stroke: var(--ink-3);
   stroke-width: 1;
   stroke-dasharray: 3 3;
 }
 
+/* the point that moves: the marker's gold on the curve */
 .motion-dot {
-  fill: #e0b76f;
-  stroke: #141414;
+  fill: var(--accent);
+  stroke: var(--bg-0);
   stroke-width: 1.5;
 }
 
+/* what the expression gives now: a badge on a line of its own over the plot's top right.
+   In a narrow frame its name shortens; the value never does */
 .motion-readout {
-  /* over the plot's left edge, where its values are */
-  margin: 4px 0 0 44px;
-  color: #e0b76f;
-  font-size: 12px;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  padding: 0 8px;
+  line-height: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--bg-1);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.motion-readout-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+
+.motion-readout-value {
+  flex: none;
+  font-weight: 600;
 }
 
 .motion-problem {
   margin: 6px 0 0;
-  font-size: 12px;
-  color: crimson;
+  font-size: var(--text-xs);
+  color: var(--err);
 }
 
 .motion-sliders {
   list-style: none;
-  margin: 6px 0 0;
+  margin: 10px 0 0;
   padding: 0;
-  /* side by side while the frame is wide enough, so the plot and every slider
-     fit a card without scrolling */
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 12px;
+  gap: 8px;
+}
+
+/* the deck is a little tighter than the portrait's rows */
+.motion-sliders:has(.motion-hero) {
+  gap: 6px 10px;
+  margin-top: 6px;
 }
 
 .motion {
   container-type: inline-size;
 }
 
-@container (max-width: 259px) {
+/* a narrow frame: the chips stack, each with its whole label */
+@container (max-width: 349px) {
   .motion-sliders {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-.motion-slider {
+/* ---- The rows of a phase portrait: a start point, then its parameters. The deck of
+   an equation in movement (below) shares the list and the play button, not this grid ---- */
+.motion-sliders > .motion-slider:not(.motion-hero):not(.motion-chip) {
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1.1fr);
   align-items: center;
   gap: 6px;
-  font-size: 12px;
-  color: #bbb;
+  font-size: var(--text-xs);
+  color: var(--ink-2);
 }
 
-.motion-slider input[type="range"] {
+.motion-sliders > .motion-slider:not(.motion-hero):not(.motion-chip) input[type="range"] {
   width: 100%;
   margin: 0;
-  accent-color: #6fb3e0;
+  accent-color: var(--pen);
 }
 
+/* Run and pause, drawn rather than typed (a text glyph would come from whatever font
+   falls back): a triangle, then two bars. A span of the class is only a placeholder
+   that keeps the row's column. */
 .motion-play {
+  position: relative;
   width: 22px;
   height: 22px;
   padding: 0;
-  border: 1px solid #444;
-  border-radius: 4px;
-  background: #1f1f1f;
-  color: #e0b76f;
-  font-size: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--bg-2);
+  color: transparent;
+  font-size: 0; /* the button's "▶" is not what is seen: its ::before is */
   cursor: pointer;
 }
 
-.motion-play[aria-pressed="true"] {
-  background: #333;
+button.motion-play::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 6px;
+  border-style: solid;
+  border-width: 5px 0 5px 7px;
+  border-color: transparent transparent transparent var(--accent);
 }
 
-.motion-label {
+button.motion-play[aria-pressed="true"]::before {
+  left: 7px;
+  top: 6px;
+  width: 2px;
+  height: 10px;
+  border: none;
+  background: var(--accent);
+  box-shadow: 5px 0 0 var(--accent);
+}
+
+.motion-play:hover {
+  background: var(--bg-3);
+}
+
+.motion-sliders > .motion-slider:not(.motion-hero):not(.motion-chip) .motion-label {
   display: flex;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
 }
 
-.motion-name {
+.motion-sliders > .motion-slider:not(.motion-hero):not(.motion-chip) .motion-name {
   flex: 1;
   min-width: 0;
   white-space: nowrap;
@@ -151,8 +247,180 @@ body {
   text-overflow: ellipsis;
 }
 
-.motion-label output {
+.motion-sliders > .motion-slider:not(.motion-hero):not(.motion-chip) .motion-label output {
   flex: none;
-  color: #e0b76f;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- The control deck of an equation in movement: a hero row for the variable that
+   moves, then the parameters as chips, two abreast. A label is never cut. ---- */
+.motion-sliders > .motion-hero,
+.motion-sliders > .motion-chip {
+  display: grid;
+  gap: 2px;
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+/* the label holds the one line of a row and fills its cell (a bare label is inline) */
+.motion-sliders > .motion-hero > .motion-label,
+.motion-sliders > .motion-chip > .motion-label {
+  display: block;
+  min-width: 0;
+}
+
+/* the moving variable stands over a rule, in no box: it is the plot's own variable */
+.motion-sliders > .motion-hero {
+  grid-column: 1 / -1;
+  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 8px 0 6px;
+  border-top: 1px solid var(--line);
+}
+
+/* a parameter: a chip with an edge */
+.motion-sliders > .motion-chip {
+  padding: 6px 10px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--bg-1);
+}
+
+.motion-sliders > .motion-hero .motion-play {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  align-self: center;
+  width: 30px;
+  height: 30px;
+}
+
+.motion-sliders > .motion-hero button.motion-play::before,
+.motion-sliders > .motion-hero button.motion-play[aria-pressed="true"]::before {
+  left: 11px;
+  top: 7px;
+}
+
+.motion-sliders > .motion-hero button.motion-play::before {
+  border-width: 6px 0 6px 9px;
+}
+
+.motion-sliders > .motion-hero button.motion-play[aria-pressed="true"]::before {
+  left: 11px;
+  top: 8px;
+  height: 12px;
+}
+
+/* one line: the symbol in a badge, its name in full, its value at the right */
+.motion-chip-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+/* the symbol carries the marker stroke, as a kept passage does in the app */
+.motion-symbol {
+  flex: none;
+  padding: 0 6px 1px;
+  border-radius: var(--r-xs);
+  background: rgb(var(--marker-rgb) / 0.16);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.motion-sliders > .motion-chip .motion-name,
+.motion-sliders > .motion-hero .motion-name {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+}
+
+.motion-sliders > .motion-chip output,
+.motion-sliders > .motion-hero output {
+  flex: none;
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+}
+
+/* the slider: a track with an edge, a round thumb in the pen's blue (Webkit and Firefox
+   each); focus is a gold ring round the whole slider */
+.motion-sliders > .motion-hero input[type="range"],
+.motion-sliders > .motion-chip input[type="range"] {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.motion-sliders > .motion-hero > .motion-label {
+  grid-column: 2;
+  align-self: center;
+}
+
+.motion-sliders > .motion-hero input[type="range"] {
+  grid-column: 2;
+}
+
+.motion-sliders > .motion-hero input[type="range"]::-webkit-slider-runnable-track,
+.motion-sliders > .motion-chip input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-strong);
+}
+
+.motion-sliders > .motion-hero input[type="range"]::-webkit-slider-thumb,
+.motion-sliders > .motion-chip input[type="range"]::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 2px solid var(--bg-0);
+  border-radius: 50%;
+  background: var(--pen);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.motion-sliders > .motion-hero input[type="range"]::-moz-range-track,
+.motion-sliders > .motion-chip input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-strong);
+}
+
+.motion-sliders > .motion-hero input[type="range"]::-moz-range-progress,
+.motion-sliders > .motion-chip input[type="range"]::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--pen);
+}
+
+.motion-sliders > .motion-hero input[type="range"]::-moz-range-thumb,
+.motion-sliders > .motion-chip input[type="range"]::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--bg-0);
+  border-radius: 50%;
+  background: var(--pen);
+}
+
+.motion-play:focus-visible,
+.motion-sliders > .motion-hero input[type="range"]:focus-visible,
+.motion-sliders > .motion-chip input[type="range"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
