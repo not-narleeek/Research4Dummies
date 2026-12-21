@@ -114,34 +114,26 @@ def refresh_reading_state(book_id: str) -> None:
     book = get_book(book_id)
     if book is None:
         return
-    path = agents_md_path(book["path"])
-    text = agents_md.read(path)
-    if text is None:
-        return
     from . import connections as kept
 
     cards = len(list_highlights(book)) + len(list_answers(book)) + len(kept.list_connections(book))
-    path.write_text(
-        agents_md.replace_section(
+    agents_md.update(
+        agents_md_path(book["path"]),
+        lambda text: agents_md.replace_section(
             text, "Reading state", agents_md.reading_state(book["last_page"], book["sessions"], cards)
         ),
-        encoding="utf-8",
     )
 
 
 def refresh_cards(book: dict) -> None:
     """Write the book's cards into its AGENTS.md, when it has one."""
-    path = agents_md_path(book["path"])
-    text = agents_md.read(path)
-    if text is None:
-        return
-    path.write_text(
-        agents_md.replace_section(
+    agents_md.update(
+        agents_md_path(book["path"]),
+        lambda text: agents_md.replace_section(
             text,
             "Companion cards",
             agents_md.cards_table(list_highlights(book), list_answers(book), _connections(book)),
         ),
-        encoding="utf-8",
     )
 
 

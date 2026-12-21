@@ -106,40 +106,41 @@ def suggest(book: dict, page: int) -> dict | None:
     return offer
 
 
-def _write(book: dict, lines: list[str]) -> None:
-    path = agents_md.agents_md_path(Path(book["path"]))
-    text = agents_md.read(path)
-    if text is not None:
-        path.write_text(
-            agents_md.replace_section(text, THREADS_HEADING, "\n".join(lines)), encoding="utf-8"
-        )
-
-
 def open_thread(book: dict, page: int, question: str) -> bool:
     """Keep a question the reader typed as an open thread; False when it is one
-    already, is empty, or the document has no memory file."""
+    already, is empty, or the document has no memory file.
+
+    The check for one already there and the write are one update of the file: two
+    questions arriving together cannot both pass the check."""
     path = agents_md.agents_md_path(Path(book["path"]))
-    text = agents_md.read(path)
-    if text is None:
-        return False
     asked = agents_md.one_line(re.sub(r"@No\.\d+\s*", "", question), 300)
-    lines = [line for line in (agents_md.section(text, THREADS_HEADING) or "").splitlines() if line.strip()]
-    if not asked or f"- p. {page}: {asked}" in lines:
-        return False
-    _write(book, [*lines[-(THREADS - 1) :], f"- p. {page}: {asked}"])
-    return True
+    added = False
+
+    def change(text: str) -> str:
+        nonlocal added
+        lines = [line for line in (agents_md.section(text, THREADS_HEADING) or "").splitlines() if line.strip()]
+        if not asked or f"- p. {page}: {asked}" in lines:
+            return text
+        added = True
+        kept = [*lines[-(THREADS - 1) :], f"- p. {page}: {asked}"]
+        return agents_md.replace_section(text, THREADS_HEADING, "\n".join(kept))
+
+    return agents_md.update(path, change) is not None and added
 
 
 def close_thread(book: dict, question: str) -> bool:
     """Drop the open thread of a question whose answer was kept; False when there is none."""
     path = agents_md.agents_md_path(Path(book["path"]))
-    text = agents_md.read(path)
-    if text is None:
-        return False
     asked = agents_md.one_line(question, 300)
-    lines = [line for line in (agents_md.section(text, THREADS_HEADING) or "").splitlines() if line.strip()]
-    kept = [line for line in lines if not THREAD.match(line) or THREAD.match(line).group(2) != asked]
-    if len(kept) == len(lines):
-        return False
-    _write(book, kept)
-    return True
+    removed = False
+
+    def change(text: str) -> str:
+        nonlocal removed
+        lines = [line for line in (agents_md.section(text, THREADS_HEADING) or "").splitlines() if line.strip()]
+        kept = [line for line in lines if not THREAD.match(line) or THREAD.match(line).group(2) != asked]
+        if len(kept) == len(lines):
+            return text
+        removed = True
+        return agents_md.replace_section(text, THREADS_HEADING, "\n".join(kept))
+
+    return agents_md.update(path, change) is not None and removed

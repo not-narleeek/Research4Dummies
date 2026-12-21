@@ -141,12 +141,11 @@ async def _run(job: dict, book: dict, path: Path, connector, problem: str = "") 
     edits: list[str] = []
     try:
         outline = pdfs.outline(pdf)
-        if agents_md.read(path) is None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                agents_md.render_template(book["title"], book["author"], book["page_count"], outline),
-                encoding="utf-8",
-            )
+        agents_md.update_or_create(
+            path,
+            lambda text: text,  # the job's own edits come later, through the agent
+            lambda: agents_md.render_template(book["title"], book["author"], book["page_count"], outline),
+        )
         # the app's own sections say where the reader is, from the library
         library.refresh_reading_state(book["id"])
         library.refresh_cards(book)

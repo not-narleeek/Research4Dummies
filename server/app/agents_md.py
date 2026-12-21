@@ -17,6 +17,8 @@ belongs to: it cannot grow into a heading or into another section.
 """
 
 import re
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from . import sidecars
@@ -41,6 +43,43 @@ AGENT_SECTIONS = ("Document map",)  # written by the agent, key by key
 
 def agents_md_path(pdf_path: Path) -> Path:
     return pdf_path.with_suffix(".r4d") / "AGENTS.md"
+
+
+# One writer at a time on any AGENTS.md: every change to the file is a read,
+# transform, write-back of the whole text (one section or one map line at a time),
+# and the writers run in different threads — the reader turns a page while a card
+# is kept, the mapping agent edits while a thread opens. Without the lock, one
+# writer's write-back would carry a text read before another's and erase it.
+_FILE_LOCK = threading.Lock()
+
+
+def _apply(path: Path, change: Callable[[str], str]) -> str | None:
+    """`update` and `update_or_create` under a lock already held."""
+    text = read(path)
+    if text is None:
+        return None
+    written = change(text)
+    if written != text:
+        path.write_text(written, encoding="utf-8")
+    return written
+
+
+def update(path: Path, change: Callable[[str], str]) -> str | None:
+    """The file's text with `change` applied, read and written back under the file's
+    lock: no other update interleaves. None when there is no file."""
+    with _FILE_LOCK:
+        return _apply(path, change)
+
+
+def update_or_create(path: Path, change: Callable[[str], str], create: Callable[[], str]) -> str:
+    """`update`, writing the file from `create()` first when there is none — the
+    check and the write are one step under the lock, so a first reader's save and
+    the memory job cannot both create it, and the creation cannot erase an update."""
+    with _FILE_LOCK:
+        if read(path) is None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(create(), encoding="utf-8")
+        return _apply(path, change)
 
 
 def read(path: Path) -> str | None:
@@ -205,22 +244,26 @@ def cards_table(notes: list[dict], answers: list[dict], connections: list[dict] 
 def map_edits(path: Path, edits: dict) -> dict:
     """Several lines of the map in one go. A key that is not the map's, or a line the
     reader removed, is refused on its own and the rest is written; the result names
-    the lines written and, for each refused key, why."""
-    now = read(path)
-    if now is None:
+    the lines written and, for each refused key, why.
+
+    The whole set is one update of the file, so the mapping agent's write-back
+    cannot erase what the reader's app wrote between its read and its write."""
+    result = {"ok": False, "lines": [], "refused": {}}
+
+    def change(now: str) -> str:
+        written = now
+        for key, text in edits.items():
+            try:
+                written = replace_map_key(written, key, str(text))
+                result["lines"].append(MAP_KEYS[key])
+            except ValueError as exc:
+                result["refused"][key] = str(exc)
+        result["ok"] = bool(result["lines"])
+        return written
+
+    if update(path, change) is None:
         return {"error": "The document's AGENTS.md is gone; nothing was written."}
-    written = now
-    lines: list[str] = []
-    refused: dict[str, str] = {}
-    for key, text in edits.items():
-        try:
-            written = replace_map_key(written, key, str(text))
-            lines.append(MAP_KEYS[key])
-        except ValueError as exc:
-            refused[key] = str(exc)
-    if lines:
-        path.write_text(written, encoding="utf-8")
-    return {"ok": bool(lines), "lines": lines, "refused": refused}
+    return result
 
 
 EDIT_DESCRIPTION = (
