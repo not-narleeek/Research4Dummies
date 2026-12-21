@@ -86,6 +86,8 @@ def _s2(path: str, params: dict) -> dict:
         except Unavailable as exc:
             if str(exc) != "rate-limited":
                 raise
+    # still rate-limited after the last pause: said so, not a silent None
+    raise Unavailable("rate-limited")
 
 
 def _names(authors: list[dict], key: str) -> str:
@@ -211,11 +213,23 @@ def _openalex_graph(paper_id: str, citing: bool) -> list[dict]:
     return sorted(out, key=lambda item: -(item["cited_by"] or 0))[:CITATIONS]
 
 
+def _split_id(paper_id: str) -> tuple[str | None, str]:
+    """An id as the tools hand it out (`oa:W…`, `s2:…`): its catalogue and its key.
+    One written without a catalogue's prefix is taken as an OpenAlex id: that is the
+    catalogue that names its works `W…`."""
+    if not isinstance(paper_id, str):
+        return None, ""
+    kind, sep, key = paper_id.partition(":")
+    return (kind, key) if sep else ("oa", paper_id)
+
+
 def citations_of(paper_id: str) -> dict:
     """The papers citing this one. From Semantic Scholar each comes with `contexts`
     (the sentences in which it is cited) and `intents` (how: background,
     methodology, …); when that catalogue is not available, OpenAlex's list without them."""
-    kind, key = paper_id.split(":", 1)
+    kind, key = _split_id(paper_id)
+    if kind is None:
+        raise Unavailable("No such paper in this catalogue.")
 
     def fetch():
         s2_id = key if kind == "s2" else f"DOI:{doi}" if (doi := _doi_of_oa(key)) else None
@@ -237,7 +251,9 @@ def citations_of(paper_id: str) -> dict:
 
 def references_of(paper_id: str) -> dict:
     """The papers this one cites: what shaped it."""
-    kind, key = paper_id.split(":", 1)
+    kind, key = _split_id(paper_id)
+    if kind is None:
+        raise Unavailable("No such paper in this catalogue.")
 
     def fetch():
         if kind == "oa":

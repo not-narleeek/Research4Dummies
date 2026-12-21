@@ -423,8 +423,10 @@ def page_blocks(path: Path, number: int) -> dict | None:
             kept["mathKind"] = "block"
         else:
             # the formulas set in its sentences: each one to act on by itself
+            # `group` holds indexes into `parts`; a part's first field is its free
+            # block's index, which is what `runs_of` is keyed by
             kept["inline"] = [
-                run for i in group for run in runs_of[i]
+                run for i in group for run in runs_of[parts[i][0]]
             ]
         blocks.append(kept)
     return {"page": number, "width": size[0], "height": size[1], "blocks": blocks}

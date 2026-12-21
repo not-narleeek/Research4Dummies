@@ -90,9 +90,9 @@ export default function ConnectionList({
                   onClick={() => {
                     setBusy(item.url);
                     setError(null);
-                    onSave(shown, item).catch(
-                      (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
-                    );
+                    onSave(shown, item)
+                      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+                      .finally(() => setBusy(null));
                   }}
                 >
                   {busy === item.url ? "Saving…" : "Save"}

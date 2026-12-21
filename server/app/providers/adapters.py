@@ -2,9 +2,44 @@
 
 import json
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 from typing import Any
 
+import anyio
+
 ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20"
+
+# How long a provider may take. The SDKs' defaults are a 10-minute wait for each
+# chunk and none for the stream as a whole, so a connection the provider opens and
+# then leaves silent holds the request for ever: the reader waits with no end, and
+# the server cannot shut down or reload while it does (uvicorn waits for requests).
+# Each SDK is given its wait as a plain number of seconds (each vendors its own
+# HTTP client, so one client's `Timeout` type is not another's); the wait between
+# two events of an answer is kept by `_alive`, for both.
+FIRST_TOKEN_SECONDS = 90  # to the first event of the answer: the model is thinking
+CHUNK_SECONDS = 60  # between two events of one answer: it is streaming, or stalled
+TOTAL_SECONDS = 15 * 60  # the whole of one answer, however long it streams
+
+
+async def _alive(events: AsyncIterator, first: float, between: float, total: float) -> AsyncIterator:
+    """`events`, each yielded within its time: `first` for the first, `between` for
+    each after the last, and no more than `total` for all of them. A provider that
+    goes past one is stalled, and the answer ends with an error rather than a wait
+    with no end."""
+    deadline = anyio.current_time() + total
+    arrived = False
+    while True:
+        left = deadline - anyio.current_time()
+        if left <= 0:
+            raise TimeoutError  # the whole answer ran past its time
+        wait = min(first if not arrived else between, left)
+        with anyio.fail_after(wait):
+            try:
+                item = await events.__anext__()
+            except StopAsyncIteration:
+                return
+        arrived = True
+        yield item
 
 
 def to_anthropic_messages(messages: list[dict]) -> list[dict]:
@@ -104,10 +139,10 @@ class AnthropicConnector(ProviderConnector):
 
         if auth_token:
             self.client = anthropic.AsyncAnthropic(
-                auth_token=auth_token, default_headers={"anthropic-beta": ANTHROPIC_OAUTH_BETA}
+                auth_token=auth_token, default_headers={"anthropic-beta": ANTHROPIC_OAUTH_BETA}, timeout=CHUNK_SECONDS
             )
         else:
-            self.client = anthropic.AsyncAnthropic(api_key=api_key)
+            self.client = anthropic.AsyncAnthropic(api_key=api_key, timeout=CHUNK_SECONDS)
         self.model = model
 
     async def stream(self, messages, tools, system):
@@ -130,7 +165,7 @@ class AnthropicConnector(ProviderConnector):
         text_buf: list[str] = []
         current_tool: dict | None = None
         async with self.client.messages.stream(**params) as stream:
-            async for event in stream:
+            async for event in _alive(stream, FIRST_TOKEN_SECONDS, CHUNK_SECONDS, TOTAL_SECONDS):
                 et = event.type
                 if et == "content_block_start" and event.content_block.type == "tool_use":
                     cb = event.content_block
@@ -161,7 +196,7 @@ class OpenAICompatConnector(ProviderConnector):
     def __init__(self, base_url: str | None = None, api_key: str | None = None, model: str = ""):
         import openai
 
-        self.client = openai.AsyncOpenAI(base_url=base_url, api_key=api_key or "local")
+        self.client = openai.AsyncOpenAI(base_url=base_url, api_key=api_key or "local", timeout=CHUNK_SECONDS, max_retries=2)
         self.model = model
 
     async def stream(self, messages, tools, system):
@@ -185,7 +220,7 @@ class OpenAICompatConnector(ProviderConnector):
         stop_reason = "stop"
         current_tool: dict | None = None
         stream = await self.client.chat.completions.create(**params)
-        async for chunk in stream:
+        async for chunk in _alive(stream, FIRST_TOKEN_SECONDS, CHUNK_SECONDS, TOTAL_SECONDS):
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta

@@ -10,6 +10,7 @@ import {
   type ExportedNotes,
   type Highlight,
 } from "../lib/api";
+import AgentText from "./AgentText";
 import EquationMotion from "./EquationMotion";
 import Latex from "./Latex";
 import Artifacts, { type ArtifactState, type ArtifactType } from "./Artifacts";
@@ -66,7 +67,9 @@ function AnswerCard({ answer, onRemove }: { answer: Answer; onRemove: () => void
           ✕
         </button>
       </div>
-      <NoteText quote={answer.answer} thought="" />
+      <div className="agent-md">
+        <AgentText text={answer.answer} />
+      </div>
       {answer.motion && <EquationMotion spec={answer.motion} />}
     </div>
   );
@@ -139,12 +142,16 @@ export default function NotesPanel({
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"" | "text" | "math" | "figure">("");
 
-  // Each new capture starts with an empty thought and the focus in its field.
+  // Each new capture starts with an empty thought and the focus in its field. What
+  // makes it another capture is the passage it keeps (its page, boxes and words): a
+  // capture is the same one while its LaTeX is checked and corrected, and the thought
+  // being typed on it stays typed.
+  const captured = draft ? `${draft.page}|${JSON.stringify(draft.quads)}|${draft.quote}` : null;
   useEffect(() => {
     setThought("");
     setActionError(null);
     inputRef.current?.focus();
-  }, [draft]);
+  }, [captured]);
 
   const save = async () => {
     setBusy(true);

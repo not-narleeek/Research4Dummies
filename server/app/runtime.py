@@ -5,6 +5,8 @@ import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 
+import anyio
+
 log = logging.getLogger(__name__)
 
 MAX_ITERATIONS = 8
@@ -135,6 +137,13 @@ class Conversation:
     def __init__(self, max_messages: int = MAX_HISTORY) -> None:
         self.messages: list[dict] = []
         self._max_messages = max_messages
+        # one exchange at a time: two runs appending to the one list would interleave
+        # their messages, and a failed one would cut the other's away with its own
+        self._lock = anyio.Lock()
+
+    def busy(self) -> bool:
+        """Whether an exchange on this conversation is still running."""
+        return self._lock.locked()
 
     def reset(self) -> None:
         self.messages.clear()
@@ -170,61 +179,66 @@ class AgentRuntime:
         """
         read = getattr(self.registry, "images", None)  # figures the tools read this exchange
         messages = self.conversation.messages
-        start = len(messages)
-        messages.append(user_message(message, images))
         tools = self.registry.specs()
         kept = False
         try:
-            for _ in range(MAX_ITERATIONS):
-                tool_uses: list[dict] = []
-                reply: list[str] = []
-                stop_reason = "end_turn"
-                async for event in self.connector.stream(messages, tools, self.system):
-                    if event["type"] == "tool_call":
-                        tool_uses.append(event)
-                        yield event
-                    elif event["type"] == "text_delta":
-                        reply.append(event["text"])
-                        yield event
-                    elif event["type"] == "message_end":
-                        stop_reason = event["stop_reason"]
-                    else:
-                        yield event
-                if not tool_uses:
-                    if reply:
-                        messages.append(assistant_message("".join(reply)))
-                        self.conversation.trim(start)
-                        kept = True
-                    yield {"type": "done", "stop_reason": stop_reason}
-                    return
-                # append assistant block with tool_use, then tool_results as user turn
-                messages.append(
-                    {
-                        "role": "assistant",
-                        "content": [
-                            {"type": "tool_use", "id": t["id"], "name": t["name"], "input": t["input"]}
-                            for t in tool_uses
-                        ],
-                    }
-                )
-                results = []
-                for t in tool_uses:
-                    result = await self.registry.execute(t["name"], t["input"])
-                    yield {"type": "tool_result", "name": t["name"], "result": result}
-                    results.append(
+            # The lock is held from the first message to the cleanup, so the list is
+            # this run's alone: a second run on the same conversation waits here
+            # instead of interleaving its messages, and this run's cleanup cannot
+            # cut another's away.
+            async with self.conversation._lock:
+                start = len(messages)
+                messages.append(user_message(message, images))
+                for _ in range(MAX_ITERATIONS):
+                    tool_uses: list[dict] = []
+                    reply: list[str] = []
+                    stop_reason = "end_turn"
+                    async for event in self.connector.stream(messages, tools, self.system):
+                        if event["type"] == "tool_call":
+                            tool_uses.append(event)
+                            yield event
+                        elif event["type"] == "text_delta":
+                            reply.append(event["text"])
+                            yield event
+                        elif event["type"] == "message_end":
+                            stop_reason = event["stop_reason"]
+                        else:
+                            yield event
+                    if not tool_uses:
+                        if reply:
+                            messages.append(assistant_message("".join(reply)))
+                            self.conversation.trim(start)
+                            kept = True
+                        yield {"type": "done", "stop_reason": stop_reason}
+                        return
+                    # append assistant block with tool_use, then tool_results as user turn
+                    messages.append(
                         {
-                            "type": "tool_result",
-                            "tool_use_id": t["id"],
-                            "content": repr(result),
+                            "role": "assistant",
+                            "content": [
+                                {"type": "tool_use", "id": t["id"], "name": t["name"], "input": t["input"]}
+                                for t in tool_uses
+                            ],
                         }
                     )
-                messages.append({"role": "user", "content": results})
-                if read:
-                    # a tool's result is text, so the figures it read follow as their own message
-                    messages.append(user_message(FIGURES_MESSAGE, list(read)))
-                    read.clear()
-            yield {"type": "error", "message": "Exceeded max agent iterations"}
-            yield {"type": "done", "stop_reason": "max_iterations"}
+                    results = []
+                    for t in tool_uses:
+                        result = await self.registry.execute(t["name"], t["input"])
+                        yield {"type": "tool_result", "name": t["name"], "result": result}
+                        results.append(
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": t["id"],
+                                "content": repr(result),
+                            }
+                        )
+                    messages.append({"role": "user", "content": results})
+                    if read:
+                        # a tool's result is text, so the figures it read follow as their own message
+                        messages.append(user_message(FIGURES_MESSAGE, list(read)))
+                        read.clear()
+                yield {"type": "error", "message": "Exceeded max agent iterations"}
+                yield {"type": "done", "stop_reason": "max_iterations"}
         except Exception as exc:
             if getattr(exc, "status_code", None) == 401:
                 log.warning("agent loop: the provider rejected the stored credentials (401)")

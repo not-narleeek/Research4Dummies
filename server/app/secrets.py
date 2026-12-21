@@ -52,5 +52,14 @@ def set_oauth_tokens(tokens: dict) -> None:
 
 
 def get_oauth_tokens() -> dict | None:
+    """The stored OAuth tokens; None when there are none, or what is stored is not a
+    token set (an entry another tool left under this name): then the provider is
+    simply not connected, not an error on every request."""
     raw = get_secret(OAUTH_TOKENS_KEY)
-    return json.loads(raw) if raw else None
+    if not raw:
+        return None
+    try:
+        tokens = json.loads(raw)
+    except ValueError:
+        return None
+    return tokens if isinstance(tokens, dict) else None

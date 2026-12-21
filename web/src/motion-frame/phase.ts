@@ -73,6 +73,60 @@ export function showPhase(spec: PhaseSpec, root: HTMLElement) {
     return fastest > 0 ? 0.01 / fastest : 0.01;
   };
 
+  // the direction field and the streamlines depend on the system and its parameters
+  // alone, not on where the start point is: they are drawn when a parameter changes,
+  // and not for every frame of the trajectory or every drag of the start point
+  let drawnFor: string | null = null;
+  const drawField = () => {
+    const key = JSON.stringify((spec.parameters ?? []).map((p) => values[p.name]));
+    if (key === drawnFor) return;
+    drawnFor = key;
+    const scale = timeScale();
+    field.replaceChildren();
+    for (let i = 0; i < ARROWS.x; i++) {
+      for (let j = 0; j < ARROWS.y; j++) {
+        const gx = box.x0 + ((box.x1 - box.x0) * (i + 0.5)) / ARROWS.x;
+        const gy = box.y0 + ((box.y1 - box.y0) * (j + 0.5)) / ARROWS.y;
+        const r = rate(gx, gy);
+        if (r === null || (r[0] === 0 && r[1] === 0)) continue;
+        const u = (r[0] * scale) / (box.x1 - box.x0);
+        const v = (r[1] * scale) / (box.y1 - box.y0);
+        const length = Math.hypot(u, v) || 1;
+        const dx = ((u / length) * 7 * (W - PAD.left)) / W;
+        const dy = ((v / length) * 7 * (H - PAD.bottom)) / H;
+        const cx = px((i + 0.5) / ARROWS.x);
+        const cy = py(1 - (j + 0.5) / ARROWS.y);
+        const line = svg("line", "phase-arrow");
+        line.setAttribute("x1", String(cx - dx));
+        line.setAttribute("y1", String(cy + dy));
+        line.setAttribute("x2", String(cx + dx));
+        line.setAttribute("y2", String(cy - dy));
+        const head = svg("path", "phase-arrow");
+        head.setAttribute(
+          "d",
+          `M${cx + dx},${cy - dy} l${-dx * 0.5 - dy * 0.3},${dy * 0.5 - dx * 0.3} l${-dx * 0.5 + dy * 0.3},${dy * 0.5 + dx * 0.3} z`,
+        );
+        field.append(line, head);
+      }
+    }
+    // the streamlines: the trajectories from points spread over the box
+    streams.replaceChildren();
+    for (let i = 0; i < SEEDS.x; i++) {
+      for (let j = 0; j < SEEDS.y; j++) {
+        const seedX = box.x0 + ((box.x1 - box.x0) * (i + 0.5)) / SEEDS.x;
+        const seedY = box.y0 + ((box.y1 - box.y0) * (j + 0.5)) / SEEDS.y;
+        const line = svg("path", "phase-stream");
+        line.setAttribute(
+          "d",
+          trajectory(seedX, seedY)
+            .map(([px_, py_], k) => `${k ? "L" : "M"}${sx(px_).toFixed(1)},${sy(py_).toFixed(1)}`)
+            .join(""),
+        );
+        streams.append(line);
+      }
+    }
+  };
+
   // the trajectory from a point: the points it passes through, until it leaves the box
   const trajectory = (x: number, y: number): [number, number][] => {
     const h = timeScale();
@@ -158,53 +212,8 @@ export function showPhase(spec: PhaseSpec, root: HTMLElement) {
   const draw = () => {
     const x = values[spec.x.name];
     const y = values[spec.y.name];
-    const scale = timeScale();
 
-    // the direction field: an arrow at each point of a grid, all the same length
-    field.replaceChildren();
-    for (let i = 0; i < ARROWS.x; i++) {
-      for (let j = 0; j < ARROWS.y; j++) {
-        const gx = box.x0 + ((box.x1 - box.x0) * (i + 0.5)) / ARROWS.x;
-        const gy = box.y0 + ((box.y1 - box.y0) * (j + 0.5)) / ARROWS.y;
-        const r = rate(gx, gy);
-        if (r === null || (r[0] === 0 && r[1] === 0)) continue;
-        const u = (r[0] * scale) / (box.x1 - box.x0);
-        const v = (r[1] * scale) / (box.y1 - box.y0);
-        const length = Math.hypot(u, v) || 1;
-        const dx = ((u / length) * 7 * (W - PAD.left)) / W;
-        const dy = ((v / length) * 7 * (H - PAD.bottom)) / H;
-        const cx = px((i + 0.5) / ARROWS.x);
-        const cy = py(1 - (j + 0.5) / ARROWS.y);
-        const line = svg("line", "phase-arrow");
-        line.setAttribute("x1", String(cx - dx));
-        line.setAttribute("y1", String(cy + dy));
-        line.setAttribute("x2", String(cx + dx));
-        line.setAttribute("y2", String(cy - dy));
-        const head = svg("path", "phase-arrow");
-        head.setAttribute(
-          "d",
-          `M${cx + dx},${cy - dy} l${-dx * 0.5 - dy * 0.3},${dy * 0.5 - dx * 0.3} l${-dx * 0.5 + dy * 0.3},${dy * 0.5 + dx * 0.3} z`,
-        );
-        field.append(line, head);
-      }
-    }
-
-    // the streamlines: the trajectories from points spread over the box
-    streams.replaceChildren();
-    for (let i = 0; i < SEEDS.x; i++) {
-      for (let j = 0; j < SEEDS.y; j++) {
-        const seedX = box.x0 + ((box.x1 - box.x0) * (i + 0.5)) / SEEDS.x;
-        const seedY = box.y0 + ((box.y1 - box.y0) * (j + 0.5)) / SEEDS.y;
-        const line = svg("path", "phase-stream");
-        line.setAttribute(
-          "d",
-          trajectory(seedX, seedY)
-            .map(([px_, py_], k) => `${k ? "L" : "M"}${sx(px_).toFixed(1)},${sy(py_).toFixed(1)}`)
-            .join(""),
-        );
-        streams.append(line);
-      }
-    }
+    drawField();
 
     // the start point's trajectory, as far as it has been played
     points = trajectory(x, y);

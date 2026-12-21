@@ -1,6 +1,7 @@
 """Agent chat endpoint (SSE)."""
 
 import json
+import logging
 
 from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -19,6 +20,8 @@ from ..runtime import (
 from ..secrets import KeychainUnavailable
 from ..tools import default_registry
 from . import providers
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/agent")
 
@@ -64,6 +67,9 @@ async def chat(body: ChatIn) -> StreamingResponse:
             problem = "No provider connected. Connect one in Settings." if connector is None else ""
         except (KeychainUnavailable, providers.ProviderError) as exc:
             connector, problem = None, str(exc)
+        except Exception as exc:  # the keychain gave something no code path expected
+            log.exception("agent chat: the provider could not be read")
+            connector, problem = None, f"The agent in use could not be read: {exc}"
         book = library.get_book(body.book) if body.book else None
         if connector is None:
             yield sse_event({"type": "error", "message": problem})
@@ -76,21 +82,39 @@ async def chat(body: ChatIn) -> StreamingResponse:
             await run_in_threadpool(companion.open_thread, book, reader_state.get().get("page") or 1, body.message)
         images, uncaptured = await run_in_threadpool(figures, notes)
         message = message_with_notes(body.message, notes, uncaptured) if body.notes else body.message
+        conversation = conversation_of(body.book)
+        if conversation.busy():
+            # a second question while the first is still being answered: the one
+            # conversation cannot hold both (its messages would interleave)
+            yield sse_event({
+                "type": "error",
+                "code": "busy",
+                "message": "The agent is still answering your last question. Wait for it, then ask.",
+            })
+            yield sse_event({"type": "done", "stop_reason": "busy"})
+            return
         runtime = AgentRuntime(
             connector,
             default_registry(reader_state, book),
-            conversation_of(body.book),
+            conversation,
             system=system_guide(config_store.read_config().get("explain_style", "")),
         )
         failed = False
-        async for event in runtime.run(message, images):
-            if event["type"] == "error":
-                failed = True
-                if event.get("code") == "auth_failed":
-                    providers.mark_auth_failed()
-            elif event["type"] == "done" and not failed:
-                providers.clear_auth_failure()
-            yield sse_event(event)
+        try:
+            async for event in runtime.run(message, images):
+                if event["type"] == "error":
+                    failed = True
+                    if event.get("code") == "auth_failed":
+                        providers.mark_auth_failed()
+                elif event["type"] == "done" and not failed:
+                    providers.clear_auth_failure()
+                yield sse_event(event)
+        except Exception:
+            # a generator cut off by a disconnect is normal; anything else must reach
+            # the reader as an event, not as a stream that ends without a word
+            log.exception("agent chat: the stream failed")
+            yield sse_event({"type": "error", "message": "The answer could not be completed. Try again."})
+            yield sse_event({"type": "done", "stop_reason": "error"})
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 

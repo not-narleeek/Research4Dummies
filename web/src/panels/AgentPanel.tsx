@@ -1,9 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
-import softMath from "../lib/mathMarkdown";
+import AgentText from "./AgentText";
 import "katex/dist/katex.min.css";
 import EquationMotion from "./EquationMotion";
 import ConnectionList, { connectionGroups } from "./ConnectionList";
@@ -70,12 +66,15 @@ function eventToEntry(event: AgentEvent): Entry {
 /** The entry for the end of an exchange: the question, the answer it got, the notes
  * asked about, and the equation in movement it showed, if it showed one. */
 function doneOf(prev: Entry[]): Entry {
+  // only this exchange: from its question on. What an earlier one showed (a plot)
+  // is not this answer's.
+  const own = prev.slice(prev.findLastIndex((entry) => entry.kind === "user") + 1);
   let text = "";
-  for (let i = prev.length - 1; i >= 0 && prev[i].kind === "text"; i--) {
-    const piece: Extract<Entry, { kind: "text" }> = prev[i] as never;
+  for (let i = own.length - 1; i >= 0 && own[i].kind === "text"; i--) {
+    const piece: Extract<Entry, { kind: "text" }> = own[i] as never;
     text = piece.text + text;
   }
-  const motion = prev.findLast((entry) => entry.kind === "motion");
+  const motion = own.findLast((entry) => entry.kind === "motion");
 
   const asked = prev.findLast((entry) => entry.kind === "user");
   const question = asked?.kind === "user" ? asked.text : "";
@@ -182,10 +181,22 @@ export default function AgentPanel({
   // the log as it is, kept beside the state: an exchange's end is read from it once the
   // agent is done, not from a state update React may not have made yet
   const log = useRef<Entry[]>([]);
-  const put = (change: (prev: Entry[]) => Entry[]) => {
-    log.current = change(log.current);
+  // the log as React has it follows the log itself at most once a frame: while an
+  // answer streams, its words arrive many to a frame, and each one were a render of
+  // the whole conversation's markdown. What must be on screen at once (the end of an
+  // exchange, an error) is flushed by hand.
+  const frame = useRef<number | undefined>(undefined);
+  const flush = () => {
+    window.cancelAnimationFrame(frame.current!);
+    frame.current = undefined;
     setEntries(log.current);
   };
+  const put = (change: (prev: Entry[]) => Entry[], now = false) => {
+    log.current = change(log.current);
+    if (now) flush();
+    else if (frame.current === undefined) frame.current = requestAnimationFrame(flush);
+  };
+  useEffect(() => () => window.cancelAnimationFrame(frame.current ?? 0), []);
   const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState(false);
   // the `@` being typed (`at`: its offset in the draft); null: no picker
@@ -223,8 +234,13 @@ export default function AgentPanel({
 
   // "Ask" on a note or capture puts its reference in the input; the question is the
   // reader's to type. "Explain" and "Visualize" send a whole message at once.
+  // One click is one ask, however often this panel is mounted while it stands: the
+  // sheet it lives in unmounts it when it closes, and the ask is still there when it
+  // opens again, so each ask is sent for its nonce alone.
+  const sentFor = useRef<number | null>(null);
   useEffect(() => {
-    if (!ask) return;
+    if (!ask || sentFor.current === ask.nonce) return;
+    sentFor.current = ask.nonce;
     setDraft(ask.send ?? ask.mention);
     setPicker(null);
     inputRef.current?.focus();
@@ -295,8 +311,9 @@ export default function AgentPanel({
         { thread: typed === undefined }, // typed by the reader, not sent by a button
       );
     } catch (e) {
-      put((prev) => [...prev, errorEntry(e)]);
+      put((prev) => [...prev, errorEntry(e)], true);
     } finally {
+      flush();
       setStreaming(false);
       if (job) await keepArtifact(job, message);
     }
@@ -428,10 +445,7 @@ export default function AgentPanel({
           if (entry.kind === "text")
             return (
               <div key={i} className="agent-text agent-md">
-                <Markdown remarkPlugins={[remarkGfm, remarkMath]}
-              rehypePlugins={[softMath, rehypeKatex]}>
-                  {entry.text}
-                </Markdown>
+                <AgentText text={entry.text} />
               </div>
             );
           if (entry.kind === "status")

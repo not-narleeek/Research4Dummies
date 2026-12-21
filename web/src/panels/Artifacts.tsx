@@ -1,9 +1,5 @@
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
 import { useState, type ReactNode } from "react";
-import softMath from "../lib/mathMarkdown";
+import AgentText from "./AgentText";
 import type { MotionSpec } from "../lib/motion";
 import {
   type Answer,
@@ -111,9 +107,7 @@ function ArtifactAnswer({
       )}
       {plotFirst && answer.motion && <EquationMotion spec={answer.motion} />}
       <div className="artifact-text agent-md">
-        <Markdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[softMath, rehypeKatex]}>
-          {answer.answer}
-        </Markdown>
+        <AgentText text={answer.answer} />
       </div>
       {!plotFirst && answer.motion && <EquationMotion spec={answer.motion} />}
     </div>

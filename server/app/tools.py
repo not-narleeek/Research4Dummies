@@ -39,15 +39,47 @@ class ToolRegistry:
         ]
 
     async def execute(self, name: str, input: dict[str, Any]) -> Any:
+        """Run one tool on the model's `input`. What cannot be run, or fails, is the
+        tool's result as an error the model reads and corrects: a Python message
+        thrown past this point would end the whole exchange."""
         if name not in self._tools:
             return {"error": f"Unknown tool: {name}"}
-        fn = self._tools[name]["fn"]
-        call = partial(fn, **input)
-        # the tools read files: that stays off the event loop
-        if inspect.iscoroutinefunction(fn):
-            return await call()
-        return await run_in_threadpool(call)
+        tool = self._tools[name]
+        if not isinstance(input, dict):
+            input = {}
+        input = self._coerce(tool["input_schema"], input)
+        fn = tool["fn"]
+        try:
+            call = partial(fn, **input)
+            # the tools read files: that stays off the event loop
+            if inspect.iscoroutinefunction(fn):
+                return await call()
+            return await run_in_threadpool(call)
+        except Exception as exc:  # noqa: BLE001 — the boundary: a tool's failure is its result
+            return {"error": f"{type(exc).__name__}: {exc}"}
 
+    @staticmethod
+    def _coerce(schema: dict, values: dict) -> dict:
+        """`values` with each one cast to its type in the tool's schema: a local model
+        writes `"page": "5"` or `"see_figures": "true"`, and the tool takes a number."""
+        properties = schema.get("properties", {})
+        for key, want in properties.items():
+            if key not in values:
+                continue
+            cast = _CASTS.get(want.get("type"))
+            if cast:
+                try:
+                    values[key] = cast(values[key])
+                except (TypeError, ValueError):
+                    pass  # left as it came: the tool's own check says what is wrong
+        return values
+
+
+_CASTS = {
+    "integer": lambda v: int(float(v)) if isinstance(v, (int, float, str)) else v,
+    "number": lambda v: float(v) if isinstance(v, (int, float, str)) else v,
+    "boolean": lambda v: {"true": True, "false": False}.get(v.strip().lower(), v) if isinstance(v, str) else v,
+}
 
 SEARCH_PAGES = 400  # a search reads at most this many pages, from the first
 SEARCH_RESULTS = 20
@@ -111,8 +143,36 @@ def document_registry(reader_state, book: dict) -> ToolRegistry:
     async def get_reader_state() -> dict:
         return reader_state.get()
 
+    def get_document_map() -> dict:
+        return _document_map(path)
+
+    def search(query: str) -> dict:
+        if not isinstance(query, str):
+            return {"error": "query is the word or phrase to find."}
+        return {"query": query, "results": search_document(path, query)}
+
+    def read_agents_md() -> dict:
+        """The document's memory as it reads now; what "where was I" is answered from."""
+        text = agents_md.read(agents_md.agents_md_path(path))
+        return {"text": text} if text is not None else {"error": "This document has no AGENTS.md yet."}
+
+    def edit_agents_md(edits: dict) -> dict:
+        return agents_md.map_edits(agents_md.agents_md_path(path), edits)
+
+    def shown(problem: str | None) -> dict:
+        """A spec as the agent wrote it, checked: a flaw goes back as the result."""
+        return {"ok": True} if problem is None else {"error": problem}
+
+    def show_equation_motion(**spec) -> dict:
+        return shown(motion.check_spec(spec))
+
+    def show_phase_portrait(**spec) -> dict:
+        return shown(motion.check_phase(spec))
+
     def read_page(page: int, see_figures: bool = False) -> dict:
         """One page's text, and with `see_figures` its figures as images."""
+        if not isinstance(page, int) or isinstance(page, bool) or page < 1:
+            return {"error": "page is a 1-based page number."}
         blocks = pdfs.cached_page_blocks(path, page)
         if blocks is None:
             return {"error": f"Page {page} cannot be read (this book has {book['page_count']} pages)."}
@@ -133,30 +193,6 @@ def document_registry(reader_state, book: dict) -> ToolRegistry:
                     out["figures"] += 1
                     registry.images.append(image_block(png))
         return out
-
-    def get_document_map() -> dict:
-        return _document_map(path)
-
-    def search(query: str) -> dict:
-        return {"query": query, "results": search_document(path, query)}
-
-    def read_agents_md() -> dict:
-        """The document's memory as it reads now; what "where was I" is answered from."""
-        text = agents_md.read(agents_md.agents_md_path(path))
-        return {"text": text} if text is not None else {"error": "This document has no AGENTS.md yet."}
-
-    def edit_agents_md(edits: dict) -> dict:
-        return agents_md.map_edits(agents_md.agents_md_path(path), edits)
-
-    def shown(problem: str | None) -> dict:
-        """A spec as the agent wrote it, checked: a flaw goes back as the result."""
-        return {"ok": True} if problem is None else {"error": problem}
-
-    def show_equation_motion(**spec) -> dict:
-        return shown(motion.check_spec(spec))
-
-    def show_phase_portrait(**spec) -> dict:
-        return shown(motion.check_phase(spec))
 
     def researched(asked, *args) -> dict:
         """A research tool's answer, its links remembered for show_connections; a

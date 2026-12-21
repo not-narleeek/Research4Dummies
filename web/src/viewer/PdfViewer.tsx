@@ -105,6 +105,7 @@ type Mode = "single" | "double";
 const ZOOM_STEP = 1.2;
 const PAGE_PAD = 16; // padding around pages inside the scroll area
 const PROGRESS_DELAY = 300; // ms of quiet after a page change before saving where the reader is
+const RESIZE_SETTLE_MS = 120; // ms of a width standing still before the pages are laid out for it
 const FLASH_MS = 1600; // how long a jumped-to highlight stands out
 
 const clampPage = (page: number, pageCount: number) =>
@@ -371,16 +372,33 @@ export default function PdfViewer({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setContainerWidth(el.clientWidth));
+    // While the window is dragged, or the notes drawer slides, every frame has a new
+    // width, and to lay the pages out for each is to tear them down and begin again,
+    // with nothing finished until the drag stops. So the pages are laid out once, on
+    // mounting, and then for the width where a change came to rest (after a quiet
+    // spell): for none of the widths in between. Until then they keep the width they
+    // were laid out at, and the scroll area simply has more or less room beside them.
+    let timer: number | undefined;
+    const width = () => {
+      if (el.clientWidth > 0) setContainerWidth(el.clientWidth);
+    };
+    const ro = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(width, RESIZE_SETTLE_MS);
+    });
     ro.observe(el);
-    setContainerWidth(el.clientWidth);
+    width();
+    const stop = () => {
+      window.clearTimeout(timer);
+      ro.disconnect();
+    };
     const root = rootRef.current;
-    if (!root) return () => ro.disconnect();
+    if (!root) return stop;
     const rootRo = new ResizeObserver(() => setRootHeight(root.clientHeight));
     rootRo.observe(root);
     setRootHeight(root.clientHeight);
     return () => {
-      ro.disconnect();
+      stop();
       rootRo.disconnect();
     };
   }, [loading, error]);
