@@ -7,9 +7,15 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from .. import companion, library, motion
+from .. import companion, config_store, library, motion
 from ..reader_state import reader_state
-from ..runtime import AgentRuntime, Conversation, image_block, message_with_notes
+from ..runtime import (
+    AgentRuntime,
+    Conversation,
+    image_block,
+    message_with_notes,
+    system_guide,
+)
 from ..secrets import KeychainUnavailable
 from ..tools import default_registry
 from . import providers
@@ -42,6 +48,7 @@ class AnswerIn(BaseModel):
     answer: str
     notes: list[str] = []  # the notes the question referred to; its page and passage are the first's
     motion: dict | None = None  # the equation-in-movement plot the answer showed, as its spec
+    artifact: str | None = None  # what the app asked for: explain | visualize | connections | ask; None: the reader's own question
 
 
 def sse_event(event: dict) -> str:
@@ -69,7 +76,12 @@ async def chat(body: ChatIn) -> StreamingResponse:
             await run_in_threadpool(companion.open_thread, book, reader_state.get().get("page") or 1, body.message)
         images, uncaptured = await run_in_threadpool(figures, notes)
         message = message_with_notes(body.message, notes, uncaptured) if body.notes else body.message
-        runtime = AgentRuntime(connector, default_registry(reader_state, book), conversation_of(body.book))
+        runtime = AgentRuntime(
+            connector,
+            default_registry(reader_state, book),
+            conversation_of(body.book),
+            system=system_guide(config_store.read_config().get("explain_style", "")),
+        )
         failed = False
         async for event in runtime.run(message, images):
             if event["type"] == "error":
@@ -84,15 +96,15 @@ async def chat(body: ChatIn) -> StreamingResponse:
 
 
 def figures(notes: list[dict]) -> tuple[list[dict], frozenset[str]]:
-    """The figures the referred notes captured, as image blocks cropped from their
-    pages, and the ids of those whose image could not be made. A message without
-    figures sends no image: a model with no vision is not sent one."""
+    """The figures and equations the referred notes captured, as image blocks cropped
+    from their pages, and the ids of those whose image could not be made. A message
+    with neither sends no image: a model with no vision is not sent one."""
     images = []
     uncaptured = set()
     for note in notes:
-        if not note["figure"]:
+        if not (note["figure"] or note.get("math")):
             continue
-        png = library.figure_crop(note)
+        png = library.note_crop(note)
         if png is None:
             uncaptured.add(note["id"])
         else:
@@ -116,6 +128,8 @@ def save_answer(body: AnswerIn) -> dict:
         raise HTTPException(404, f"Unknown book: {body.book}")
     if not body.question.strip() or not body.answer.strip():
         raise HTTPException(422, "An answer is kept with its question; both are empty.")
+    if body.artifact not in (None, "explain", "visualize", "connections", "ask"):
+        raise HTTPException(422, "An artifact is one of: explain, visualize, connections, ask.")
     # kept: the question is answered, and is no longer an open thread
     companion.close_thread(book, body.question)
     try:
@@ -124,7 +138,7 @@ def save_answer(body: AnswerIn) -> dict:
             raise HTTPException(422, problem)
         return library.add_answer(
             book, library.referenced_notes(body.notes), body.question, body.answer,
-            reader_state.get().get("page") or 1, body.motion,
+            reader_state.get().get("page") or 1, body.motion, body.artifact,
         )
     except OSError as exc:
         raise HTTPException(500, f"The answer could not be written beside the PDF: {exc}") from exc

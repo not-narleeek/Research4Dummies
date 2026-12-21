@@ -19,6 +19,8 @@ belongs to: it cannot grow into a heading or into another section.
 import re
 from pathlib import Path
 
+from . import sidecars
+
 TEMPLATE_HEADING = "# AGENTS.md — "
 NOTE = "> Agent memory for this document. Edit freely; the agent reads this on open."
 UNMAPPED = "not mapped yet"
@@ -173,19 +175,26 @@ def reading_state(page: int | None, sessions: int, cards: int) -> str:
     return f"- Last position: p. {page} · sessions: {sessions} · cards saved: {cards}\n"
 
 
-def cards_table(notes: list[dict], answers: list[dict]) -> str:
+def cards_table(notes: list[dict], answers: list[dict], connections: list[dict] = ()) -> str:
     """The companion cards section: one row per card, notes and answers alike, in
     reading order."""
     rows = []
     for note in notes:
         quote = one_line(note["quote"], 60) or "[figure]"
+        kind = "figure" if note["figure"] else "equation" if note.get("math") else "note"
         rows.append(
-            f"| {note['number']} | {note['page']} | {'figure' if note['figure'] else 'note'}"
+            f"| {note['number']} | {note['page']} | {kind}"
             f" | {quote.replace('|', '/')} | {note['card']} |"
         )
     for answer in answers:
         question = one_line(answer["question"], 60).replace("|", "/")
         rows.append(f"| {answer['number']} | {answer['page']} | answer | {question} | {answer['card']} |")
+    for item in connections:
+        title = one_line(item["title"], 60).replace("|", "/")
+        badge = " · DIFFERS" if item["differs"] else ""
+        rows.append(
+            f"| {item['number']} | {item['page']} | {sidecars.KINDS[item['category']].lower()}{badge} | {title} | {item['card']} |"
+        )
     if not rows:
         return "Nothing kept yet.\n"
     rows.sort(key=lambda row: int(row.split("|")[1].strip()))

@@ -114,22 +114,80 @@ def check_expression(expression: str, names: set[str]) -> str | None:
     return None
 
 
-def check_spec(spec: dict) -> str | None:
-    """Why the spec cannot be shown, or None when it can."""
-    symbols = [*spec.get("variables", []), *spec.get("parameters", [])]
+PHASE_TOOL_DESCRIPTION = """Shows the reader a phase portrait: a system that changes in time,
+x' = dx and y' = dy, in the box x between its min and max and y between its own. Write both
+rate expressions in the spec's own symbols (the names of `x`, `y`, `parameters` and
+`constants`), with + - * / ^ and parentheses, and only these functions: sin cos tan atan asin
+acos sinh cosh tanh log log2 log10 exp sqrt cbrt abs ceil floor round trunc. No implicit
+multiplication (2*x, not 2x). The picture shows the direction field, the streamlines, and
+where a start point goes: the reader moves it and the parameters with sliders. `latex` is
+both equations as LaTeX, for display. Use it for a system of two differential equations, a
+stability claim, or asked where a system ends up; then read the portrait to the reader:
+where the streams go, which points they rest at, what a parameter does. For one expression
+plotted against its variable, use show_equation_motion."""
+
+PHASE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "kind": {"const": "phase"},
+        "title": {"type": "string", "description": "what the system is, a few words"},
+        "latex": {"type": "string", "description": "both rate equations as LaTeX, for display"},
+        "x": {"$ref": "#/$defs/symbol"},
+        "y": {"$ref": "#/$defs/symbol"},
+        "dx": {"type": "string", "description": "dx/dt, in the spec's symbols"},
+        "dy": {"type": "string", "description": "dy/dt, in the spec's symbols"},
+        "parameters": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/symbol"}},
+        "constants": {"type": "object", "description": "name: number"},
+    },
+    "required": ["x", "y", "dx", "dy"],
+    "$defs": SPEC_SCHEMA["$defs"],
+}
+
+
+def check_symbols(symbols: list) -> tuple[list[dict], str | None]:
+    """The spec's symbols with every flaw they have: `(symbols, problem)`."""
     names: set[str] = set()
     for symbol in symbols:
+        if not isinstance(symbol, dict):
+            return symbols, "Every symbol needs a name, a label, min, max and a value."
         name = symbol.get("name", "")
         if not NAME.match(name) or name in FUNCTIONS or name.lower() in CONSTANTS:
-            return f"'{name}' is not a usable symbol name."
+            return symbols, f"'{name}' is not a usable symbol name."
         if name in names:
-            return f"'{name}' is defined twice."
+            return symbols, f"'{name}' is defined twice."
         names.add(name)
         low, high, value = symbol.get("min"), symbol.get("max"), symbol.get("value")
         if None in (low, high, value) or not low < high or not low <= value <= high:
-            return f"'{name}' needs min < max, and a value between them."
+            return symbols, f"'{name}' needs min < max, and a value between them."
+    return symbols, None
+
+
+def check_phase(spec: dict) -> str | None:
+    """Why the phase portrait cannot be shown, or None when it can."""
+    symbols, problem = check_symbols([spec.get("x"), spec.get("y"), *spec.get("parameters", [])])
+    if problem:
+        return problem
+    names = {s["name"] for s in symbols}
+    for name, value in (spec.get("constants") or {}).items():
+        if not NAME.match(name) or name in names or name in FUNCTIONS:
+            return f"'{name}' is not a usable constant name."
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return f"The constant '{name}' is not a number."
+        names.add(name)
+    for field in ("dx", "dy"):
+        if problem := check_expression(spec.get(field, ""), names):
+            return f"In `{field}`: {problem}"
+    return None
+
+
+def check_spec(spec: dict) -> str | None:
+    """Why the spec cannot be shown, or None when it can."""
     if not spec.get("variables"):
         return "The spec needs at least one variable."
+    symbols, problem = check_symbols([*spec.get("variables", []), *spec.get("parameters", [])])
+    if problem:
+        return problem
+    names = {symbol["name"] for symbol in symbols}
     if sum(1 for v in spec["variables"] if v.get("animate")) > 1:
         return "Only one variable may have animate: true."
     for name, value in (spec.get("constants") or {}).items():

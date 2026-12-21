@@ -14,9 +14,9 @@ import re
 import time
 from pathlib import Path
 
-from . import agents_md
+from . import agents_md, config_store
 
-MIN_GAP = 120  # seconds between two offers on one document
+MIN_GAP = 120  # seconds between two offers on one document, unless the reader set another
 THREADS = 12  # open questions kept; the oldest give way
 THREADS_HEADING = "Open threads"
 
@@ -76,8 +76,9 @@ def suggest(book: dict, page: int) -> dict | None:
     """The one offer for resting on `page` of `book`, or None: the page is not one
     the map knows, or an offer was made already on this document just now."""
     now = time.monotonic()
+    gap = config_store.read_config().get("companion_gap", MIN_GAP)
     last = _offered.get(book["id"])
-    if last and now - last[0] < MIN_GAP:
+    if last and now - last[0] < gap:
         return None
     text = agents_md.read(agents_md.agents_md_path(Path(book["path"])))
     if text is None:

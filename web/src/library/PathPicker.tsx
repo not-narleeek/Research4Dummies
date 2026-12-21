@@ -135,16 +135,18 @@ export default function PathPicker({ mode, title, submitLabel, onSubmit, onClose
             <p className="picker-hint">This folder is empty.</p>
           )}
         </div>
-        {error && (
-          <p className="panel-error" role="alert">
-            {error}
-          </p>
-        )}
         <div className="dialog-actions">
-          {mode === "folder" && listing && (
+          {/* the left slot always fills the row, so an error moves no button */}
+          {error ? (
+            <span className="picker-hint picker-dialog-error" role="alert">
+              {error}
+            </span>
+          ) : mode === "folder" && listing ? (
             <span className="picker-hint">
               {pdfs.length} PDF{pdfs.length === 1 ? "" : "s"} directly in this folder
             </span>
+          ) : (
+            <span className="picker-hint" />
           )}
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
@@ -153,7 +155,12 @@ export default function PathPicker({ mode, title, submitLabel, onSubmit, onClose
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => void submit(listing?.path ?? pathDraft)}
+              // the field's path is what gets imported: if it was typed over, go there first
+              onClick={() =>
+                listing && pathDraft.trim() === listing.path
+                  ? void submit(listing.path)
+                  : void show(pathDraft)
+              }
               disabled={busy || !listing}
             >
               {busy ? "Working…" : submitLabel}

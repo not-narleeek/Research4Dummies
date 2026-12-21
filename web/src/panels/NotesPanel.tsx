@@ -1,13 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import {
   exportNotes,
+  FIGURE_QUOTE,
+  highlightCropUrl,
   notesDownloadUrl,
   type Answer,
   type Capture,
+  type Connection,
   type ExportedNotes,
   type Highlight,
 } from "../lib/api";
 import EquationMotion from "./EquationMotion";
+import Latex from "./Latex";
+import Artifacts, { type ArtifactState, type ArtifactType } from "./Artifacts";
+import Toast from "../Toast";
 
 export type CaptureAction = "explain" | "visualize" | "ask";
 
@@ -18,6 +24,8 @@ type Props = {
   draft: Capture | null;
   loadError: string | null;
   onSave: (thought: string) => Promise<void>;
+  /** The agent is checking the captured equation's LaTeX against the page. */
+  checkingLatex: boolean;
   onCancel: () => void;
   onDelete: (highlight: Highlight) => Promise<void>;
   onJump: (highlight: Highlight) => void;
@@ -27,9 +35,19 @@ type Props = {
   answers: Answer[];
   onDeleteAnswer: (answer: Answer) => void;
   onJumpPage: (page: number) => void;
+  /** The connections kept as cards, under the note each was found for. */
+  connections: Connection[];
+  onDeleteConnection: (connection: Connection) => void;
+  /** What the agent made of the notes (their kept answers, among `answers`, and `connections`). */
+  artifactState: ArtifactState;
+  /** Ask the agent to explain a note, to put its equation in movement or to find its connections; undefined while no agent is connected. */
+  onRun: ((type: ArtifactType, highlight: Highlight) => void) | undefined;
   /** Explain, Visualize or Ask on the capture: it saves the note, then turns to the
    * agent; undefined while no agent is connected. */
   onAction: ((kind: CaptureAction, thought: string) => void) | undefined;
+  /** `onAction` is missing because the agent in use could not be read, not because none is connected. */
+  agentUnknown: boolean;
+  onRetryAgent: () => void;
 };
 
 /** An answer kept as a card: its question, and the answer (long ones are cut like notes). */
@@ -96,6 +114,7 @@ export default function NotesPanel({
   highlights,
   draft,
   loadError,
+  checkingLatex,
   onSave,
   onCancel,
   onDelete,
@@ -105,12 +124,20 @@ export default function NotesPanel({
   onDeleteAnswer,
   onJumpPage,
   onAction,
+  agentUnknown,
+  onRetryAgent,
+  connections,
+  onDeleteConnection,
+  artifactState,
+  onRun,
 }: Props) {
   const [thought, setThought] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [exported, setExported] = useState<ExportedNotes | null>(null);
+  const [exported, setExported] = useState<(ExportedNotes & { key: number }) | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [query, setQuery] = useState("");
+  const [kind, setKind] = useState<"" | "text" | "math" | "figure">("");
 
   // Each new capture starts with an empty thought and the focus in its field.
   useEffect(() => {
@@ -133,7 +160,7 @@ export default function NotesPanel({
   const exportAll = async () => {
     setBusy(true);
     try {
-      setExported(await exportNotes(bookId));
+      setExported({ ...(await exportNotes(bookId)), key: Date.now() });
       setActionError(null);
     } catch (e) {
       setActionError(e instanceof Error ? e.message : String(e));
@@ -150,30 +177,72 @@ export default function NotesPanel({
     }
   };
 
+  // the notes shown: those whose words or thought match the search, and of the kind chosen
+  const words = query.trim().toLowerCase();
+  const shown = highlights.filter((h) => {
+    if (kind && !(kind === "text" ? !h.math && !h.figure : h[kind])) return false;
+    if (!words) return true;
+    return `${h.quote} ${h.thought ?? ""}`.toLowerCase().includes(words);
+  });
+
   return (
     <div className="panel-notes">
       {highlights.length > 0 && (
-        <div className="panel-toolbar">
-          <span className="panel-toolbar-label">
-            NOTES · {highlights.length}
-          </span>
-          <button className="btn" onClick={() => void exportAll()} disabled={busy}>
+        <div className="notes-head">
+          <input
+            className="notes-search"
+            type="search"
+            placeholder="Search notes"
+            aria-label="Search notes"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <select
+            className="notes-filter"
+            aria-label="Show notes of kind"
+            value={kind}
+            onChange={(e) => setKind(e.target.value as typeof kind)}
+          >
+            <option value="">All</option>
+            <option value="text">Text</option>
+            <option value="math">Equation</option>
+            <option value="figure">Figure</option>
+          </select>
+          <button
+            className="btn"
+            onClick={() => void exportAll()}
+            disabled={busy}
+            title="Write every note into the notes file beside the PDF"
+          >
             Export .md
           </button>
         </div>
       )}
-      {exported && (
-        <p className="panel-status" role="status">
-          Saved beside the PDF: <code>{exported.path}</code> ·{" "}
-          <a href={notesDownloadUrl(bookId)}>Download</a>
-        </p>
-      )}
       {draft && (
         <section className="capture" aria-label="New note">
           <header className="capture-head">
-            {draft.figure ? "FIGURE ON PAGE" : "NOTE OF PAGE"} {draft.page}
+            {draft.figure
+              ? "FIGURE ON PAGE"
+              : draft.math
+                ? "EQUATION ON PAGE"
+                : "NOTE OF PAGE"}{" "}
+            {draft.page}
+            {draft.math && draft.latex
+              ? checkingLatex
+                ? " · CHECKING THE TRANSCRIPTION…"
+                : draft.latex_by === "agent"
+                  ? " · CHECKED BY THE AGENT"
+                  : " · NOT CHECKED"
+              : ""}
           </header>
-          <blockquote className="capture-quote">{draft.quote}</blockquote>
+          {draft.math && draft.latexTrouble && (
+            <p className="note-trouble">{draft.latexTrouble} The text layer's reading is kept.</p>
+          )}
+          {draft.math && draft.latex ? (
+            <Latex tex={draft.latex} />
+          ) : (
+            <blockquote className="capture-quote">{draft.quote}</blockquote>
+          )}
           <textarea
             ref={inputRef}
             className="capture-thought"
@@ -192,13 +261,15 @@ export default function NotesPanel({
               }
             }}
           />
-          {actionError && (
-            <p className="panel-error" role="alert">
-              {actionError}
-            </p>
-          )}
           <div className="capture-actions">
-            <span className="capture-keys">Enter saves · Shift+Enter adds a line · Esc cancels</span>
+            {/* the error takes the hint's line, so the buttons under it stay where they are */}
+            {actionError ? (
+              <span className="capture-keys capture-error" role="alert">
+                {actionError}
+              </span>
+            ) : (
+              <span className="capture-keys">Enter saves · Shift+Enter adds a line · Esc cancels</span>
+            )}
             <button className="btn" onClick={onCancel} disabled={busy}>
               Cancel
             </button>
@@ -206,6 +277,16 @@ export default function NotesPanel({
               {busy ? "Saving…" : "Save"}
             </button>
           </div>
+          {!onAction && agentUnknown && (
+            <div className="capture-agent">
+              <span className="capture-agent-label">
+                The agent in use could not be read, so this cannot be explained or asked about yet.
+              </span>
+              <button className="btn" onClick={onRetryAgent}>
+                Try again
+              </button>
+            </div>
+          )}
           {onAction && (
             <div className="capture-agent">
               <span className="capture-agent-label">Or keep it and ask the agent:</span>
@@ -217,7 +298,7 @@ export default function NotesPanel({
               >
                 {draft.figure ? "Read this figure" : "Explain"}
               </button>
-              {!draft.figure && (
+              {draft.math && (
                 <button
                   className="btn"
                   disabled={busy}
@@ -272,23 +353,44 @@ export default function NotesPanel({
       )}
       {!draft && highlights.length === 0 && !loadError && (
         <div className="panel-empty">
-          <p className="panel-hint">
-            Click a passage or a figure in the document to keep it as a note.
-          </p>
+          <p className="panel-hint">Your notes of this paper live here.</p>
+          <ul className="panel-steps">
+            <li>
+              <strong>Keep a passage.</strong> Drag over text, or rest on an equation, a figure
+              or a paragraph and choose <em>Add to note</em>.
+            </li>
+            <li>
+              <strong>Work it with the agent.</strong> The same menu offers <em>Explain</em>,{" "}
+              <em>Visualize</em> for equations and <em>Find connections</em> for text; every
+              note card keeps those buttons.
+            </li>
+            <li>
+              <strong>See what came of it.</strong> Rest on a passage you asked about: what the
+              agent said, and the connections you kept, come back over it.
+            </li>
+          </ul>
           <p className="panel-hint-keys">
-            What the pointer rests on is outlined: a paragraph, a figure, a table. Click to
-            keep it. A note card opens here with the quote, and the agent can be asked to
-            explain it.
-            <br />
             <kbd>Enter</kbd> saves · <kbd>Shift</kbd>+<kbd>Enter</kbd> adds a line ·{" "}
             <kbd>Esc</kbd> cancels
           </p>
         </div>
       )}
-      {highlights.length > 0 && (
+      {shown.length === 0 && highlights.length > 0 && (
+        <p className="panel-hint panel-pad">No note matches.</p>
+      )}
+      {shown.length > 0 && (
         <ul className="note-list">
-          {highlights.map((highlight) => {
+          {shown.map((highlight) => {
             const words = highlight.quote.trim().split(/\s+/).length;
+            const kept = {
+              answers: answers.filter((answer) => answer.note === highlight.number).length,
+              connections: connections.filter((item) => item.note === highlight.number).length,
+            };
+            // a figure, or an equation whose text layer gave no LaTeX, has no text to
+            // show: its crop is the note
+            const asImage = highlight.figure || (highlight.math && highlight.latex === null);
+            const quote =
+              highlight.math || highlight.quote === FIGURE_QUOTE ? "" : highlight.quote;
             return (
               <li key={highlight.id} className="note">
                 <div
@@ -304,24 +406,66 @@ export default function NotesPanel({
                   }}
                   title="Go to this passage"
                 >
-                  <span className="note-head">
-                    NO. {highlight.number} · P: {highlight.page} ·{" "}
-                    {highlight.figure
-                      ? "FIGURE"
-                      : `${words} ${words === 1 ? "WORD" : "WORDS"}`}
+                  <span className="note-meta">
+                    <span className={`note-pill note-pill-${highlight.figure ? "figure" : highlight.math ? "math" : "text"}`}>
+                      {highlight.figure
+                        ? "Figure"
+                        : highlight.math
+                          ? "Equation"
+                          : `${words} ${words === 1 ? "word" : "words"}`}
+                    </span>
+                    <button
+                      className="note-badge"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onJump(highlight);
+                      }}
+                      title="Go to this passage"
+                    >
+                      P. {highlight.page}
+                    </button>
+                    {highlight.math && highlight.latex !== null && (
+                      <span
+                        className={`note-pill ${highlight.latex_by === "agent" ? "note-pill-ok" : "note-pill-warn"}`}
+                        title={
+                          highlight.latex_by === "agent"
+                            ? "The agent checked the transcription against the page"
+                            : "The text layer's reading; the agent has not checked it"
+                        }
+                      >
+                        {highlight.latex_by === "agent" ? "Checked" : "Not checked"}
+                      </span>
+                    )}
+                    <span className="note-head" style={{ marginLeft: "auto" }}>
+                      No. {highlight.number}
+                    </span>
                   </span>
-                  <NoteText quote={highlight.quote} thought={highlight.thought} />
+                  {asImage && (
+                    /* as the page prints it: a figure, or an equation the text layer could not read */
+                    <img
+                      className="note-crop"
+                      src={highlightCropUrl(bookId, highlight.id)}
+                      alt={`The ${highlight.figure ? "figure" : "equation"} on page ${highlight.page}, as printed`}
+                      loading="lazy"
+                    />
+                  )}
+                  {highlight.math && highlight.latex !== null && <Latex tex={highlight.latex} />}
+                  <NoteText quote={quote} thought={highlight.thought} />
+                  {(kept.answers > 0 || kept.connections > 0) && (
+                    <span className="note-tags">
+                      {kept.answers > 0 && (
+                        <span className="note-tag">
+                          {kept.answers === 1 ? "Answer kept" : `${kept.answers} answers kept`}
+                        </span>
+                      )}
+                      {kept.connections > 0 && (
+                        <span className="note-tag">
+                          {kept.connections === 1 ? "1 connection" : `${kept.connections} connections`}
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </div>
-                {onAsk && (
-                  <button
-                    className="note-ask"
-                    onClick={() => onAsk(highlight)}
-                    title="Ask the agent about this note"
-                  >
-                    Ask the agent
-                  </button>
-                )}
-
                 <button
                   className="note-remove"
                   onClick={() => void remove(highlight)}
@@ -330,15 +474,16 @@ export default function NotesPanel({
                 >
                   ✕
                 </button>
-                {answers
-                  .filter((answer) => answer.note === highlight.number)
-                  .map((answer) => (
-                    <AnswerCard
-                      key={answer.id}
-                      answer={answer}
-                      onRemove={() => void onDeleteAnswer(answer)}
-                    />
-                  ))}
+                <Artifacts
+                  highlight={highlight}
+                  answers={answers}
+                  connections={connections}
+                  state={artifactState}
+                  onRun={onRun}
+                  onAsk={onAsk}
+                  onDeleteAnswer={onDeleteAnswer}
+                  onDeleteConnection={onDeleteConnection}
+                />
               </li>
             );
           })}
@@ -348,6 +493,12 @@ export default function NotesPanel({
         <p className="panel-error panel-pad" role="alert">
           {actionError}
         </p>
+      )}
+      {exported && (
+        <Toast key={exported.key} placement="sidebar" ms={8000} onGone={() => setExported(null)}>
+          Saved beside the PDF: <code>{exported.path}</code> ·{" "}
+          <a href={notesDownloadUrl(bookId)}>Download</a>
+        </Toast>
       )}
     </div>
   );

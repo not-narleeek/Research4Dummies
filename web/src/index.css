@@ -146,8 +146,6 @@ body {
   --min-font-size: 1;
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
   --min-font-size-inv: calc(1 / var(--min-font-size));
-  /* the reader points at the page below it: a passage or a figure is clicked, not dragged */
-  pointer-events: none;
 }
 
 .textLayer :is(span, br) {
@@ -177,44 +175,6 @@ body {
 
 /* ---- Sidebar ---- */
 
-.sidebar {
-  width: 360px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  background: #111;
-  border-left: 1px solid #2a2a2a;
-}
-
-.sidebar-tabs {
-  display: flex;
-  border-bottom: 1px solid #2a2a2a;
-}
-
-.sidebar-tab {
-  flex: 1;
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: #888;
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  padding: 10px 0;
-  cursor: pointer;
-}
-
-.sidebar-tab.active {
-  color: #eee;
-  border-bottom-color: #ddd;
-}
-
-.sidebar-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
 .sidebar-pane {
   flex: 1;
   min-height: 0;
@@ -233,21 +193,160 @@ body {
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 10px;
 }
 
-.settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.section-label {
-  margin: 0 0 4px;
+.settings-heading {
+  margin: 10px 0 0;
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.15em;
+  text-transform: uppercase;
   color: #888;
+}
+
+.panel-settings > .settings-heading:first-of-type {
+  margin-top: 0;
+}
+
+.panel-settings > .settings-note {
+  margin-top: -6px;
+}
+
+.settings-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #999;
+}
+
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #2a2a2a;
+  border-radius: 6px;
+  background: #181818;
+  color: #ccc;
+}
+
+.settings-card.in-use {
+  border-color: #3d5a3d;
+}
+
+.settings-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.settings-card-head strong {
+  color: #ddd;
+}
+
+.settings-state {
+  font-size: 12px;
+  color: #666;
+}
+
+.settings-label {
+  font-size: 13px;
+  color: #ccc;
+}
+
+.settings-textarea {
+  resize: vertical;
+  min-height: 72px;
+  line-height: 1.45;
+}
+
+.settings-textarea.field,
+.settings-row .field {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.settings-actions-row {
+  flex-direction: row;
+  align-items: center;
+}
+
+.settings-state-blank {
+  visibility: hidden;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: #ccc;
+}
+
+.settings-row .field {
+  width: auto;
+  min-width: 150px;
+}
+
+.settings-detail.muted {
+  color: #666;
+}
+
+.badge {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: #2f4a2f;
+  color: #9c9;
+}
+
+.badge-quiet {
+  background: transparent;
+  border: 1px solid #444;
+  color: #999;
+}
+
+.settings-detail {
+  font-size: 12px;
+  color: #888;
+  overflow-wrap: anywhere;
+}
+
+.settings-fail {
+  font-size: 12px;
+  color: #c96;
+}
+
+.settings-actions,
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.settings-form {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid #2a2a2a;
+}
+
+.settings-form .field {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.settings-radios {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
 }
 
 .radio-row {
@@ -293,34 +392,10 @@ body {
   color: #d99;
 }
 
-.provider-row {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  font-size: 12px;
-  color: #9c9;
-}
-
-.provider-row.failed,
-.provider-fail-detail {
-  color: #a86;
-}
-
-.provider-detail {
-  color: #777;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.oauth-state {
-  font-size: 12px;
+.btn-quiet {
+  border-color: transparent;
+  background: transparent;
   color: #999;
-}
-
-.oauth-detail {
-  font-size: 12px;
-  color: #a86;
 }
 
 .panel-error {
@@ -573,7 +648,6 @@ body {
 .viewer-nav:focus-visible,
 .viewer-controls button:focus-visible,
 .btn:focus-visible,
-.sidebar-tab:focus-visible,
 .book-open:focus-visible,
 .book-remove:focus-visible,
 .picker-entry:focus-visible {
@@ -610,7 +684,9 @@ body {
 
 .library-heading {
   margin: 0;
-  font-size: 18px;
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   font-weight: 600;
   color: #eee;
   white-space: nowrap;
@@ -631,6 +707,12 @@ body {
 
 .library-tools .btn {
   align-self: auto;
+}
+
+.library-tools .btn-primary:disabled {
+  background: #2a2a2a;
+  border-color: #444;
+  color: #ddd;
 }
 
 .library-covers {
@@ -674,22 +756,14 @@ body {
   color: #888;
 }
 
-.panel-status {
-  margin: 0;
-  padding: 8px 12px;
-  font-size: 12px;
-  color: #9a9;
-  border-bottom: 1px solid #262626;
-}
-
-.panel-status code {
+.toast code {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 11px;
   color: #ddd;
   word-break: break-all;
 }
 
-.panel-status a {
+.toast a {
   color: #a86;
 }
 
@@ -723,29 +797,68 @@ body {
   padding: 0 4px;
 }
 
-.library-message {
+/* ---- What an action came to: over the app, never moving anything ---- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  max-width: min(72ch, calc(100vw - 48px));
   margin: 0;
-  padding: 8px 24px;
+  padding: 9px 16px;
   font-size: 12px;
   line-height: 1.5;
-  background: #111;
-  border-bottom: 1px solid #2a2a2a;
-}
-
-.library-notice {
   color: #9c9;
+  background: #1d1f1d;
+  border: 1px solid #3a4a3a;
+  border-radius: 4px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+  white-space: pre-wrap;
+  cursor: pointer;
+  animation: toast-in 160ms ease-out;
 }
 
-.library-error {
-  color: #d99;
-  white-space: pre-wrap;
+.toast-error {
+  color: #e0a0a0;
+  background: #221d1d;
+  border-color: #5a3a3a;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+}
+
+/* over the foot of the sidebar (360px wide), not over the page */
+.toast[data-placement="sidebar"] {
+  left: 12px;
+  right: auto;
+  max-width: calc(340px - 24px);
+  margin: 0;
+  transform: none;
+  animation-name: toast-in-sidebar;
+}
+
+@keyframes toast-in-sidebar {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
 }
 
 .library-main {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px;
+  padding: 28px 24px;
 }
 
 .library-empty {
@@ -767,8 +880,13 @@ body {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 28px 20px;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 32px 24px;
+}
+
+/* rows are as tall as their tallest card, and every card fills its row */
+.book-grid > .book-card {
+  display: flex;
 }
 
 .book-card {
@@ -781,7 +899,6 @@ body {
   flex-direction: column;
   align-items: stretch;
   width: 100%;
-  padding: 0;
   background: none;
   border: none;
   color: inherit;
@@ -803,7 +920,14 @@ body {
   background: #2a2a2a;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
   overflow: hidden;
-  transition: transform 160ms ease-out;
+  border-radius: 2px;
+  transition: transform 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+/* the book being read: a hairline of the accent around its cover */
+.book-card-reading .book-cover {
+  outline: 1px solid #a86;
+  outline-offset: 2px;
 }
 
 .book-cover img {
@@ -830,6 +954,39 @@ body {
 .book-open:not(:disabled):hover .book-cover,
 .book-open:focus-visible .book-cover {
   transform: translateY(-3px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6);
+}
+
+.book-flag {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 2px 7px;
+  border-radius: 2px;
+  background: #a86;
+  color: #111;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+/* how far the reader got, as a bar along the cover's bottom edge */
+.book-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: #ddd;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+/* the flag sits over the bar, not under it */
+.book-card-reading .book-progress {
+  opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -844,7 +1001,9 @@ body {
 }
 
 .book-title {
+  /* two lines reserved, so the author sits at one height across a row */
   display: -webkit-box;
+  min-height: 2.7em;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
@@ -863,14 +1022,30 @@ body {
   text-overflow: ellipsis;
 }
 
+/* three short lines, pinned to the card's bottom; each one ellipsizes, never wraps */
 .book-status {
-  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+  margin-top: auto;
+  padding-top: 10px;
   font-size: 11px;
-  line-height: 1.4;
-  color: #777;
+  line-height: 1.5;
+  color: #999;
+  font-variant-numeric: tabular-nums;
 }
 
-.book-card-missing .book-status {
+.book-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.book-line-dim {
+  color: #666;
+}
+
+.book-card-missing .book-status,
+.book-card-missing .book-line-dim {
   color: #a86;
 }
 
@@ -887,12 +1062,14 @@ body {
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
-  opacity: 0.55;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
 }
 
+/* shown when the card is pointed at or focused, and always on a card that needs attention */
 .book-card:hover .book-remove,
-.book-card-missing .book-remove,
-.book-remove:focus-visible {
+.book-card:focus-within .book-remove,
+.book-card-missing .book-remove {
   opacity: 1;
 }
 
@@ -1002,9 +1179,15 @@ body {
   margin-top: 12px;
 }
 
-.dialog-actions .picker-hint {
-  margin-right: auto;
+/* the left slot fills the row: an error there moves no button */
+.dialog-actions > .picker-hint {
+  flex: 1;
   padding: 0;
+  white-space: pre-wrap;
+}
+
+.picker-dialog-error {
+  color: #d99;
 }
 
 .btn-primary {
@@ -1047,9 +1230,25 @@ body {
   position: absolute;
   z-index: 2; /* over the text layer */
   pointer-events: none;
-  border: 1.5px solid rgba(37, 99, 235, 0.85);
   border-radius: 3px;
-  background: rgba(59, 130, 246, 0.12);
+}
+
+/* an equation: the pale yellow of a kept note, under a thin blue outline */
+.hover-box-math {
+  border: 1.5px solid rgba(59, 130, 246, 0.9);
+  background: rgba(250, 204, 21, 0.22);
+}
+
+/* a figure, a table, a diagram: an outline only, so what it shows stays as printed */
+.hover-box-figure {
+  border: 1.5px solid rgba(59, 130, 246, 0.55);
+  background: rgba(59, 130, 246, 0.05);
+}
+
+/* a run of text: a soft blue wash, no outline */
+.hover-box-text {
+  border: 1.5px solid transparent;
+  background: rgba(59, 130, 246, 0.14);
 }
 
 @keyframes highlight-flash {
@@ -1154,6 +1353,10 @@ body {
   color: #666;
 }
 
+.capture-error {
+  color: #d99;
+}
+
 /* the capture card's agent actions: below saving, apart from it */
 .capture-agent {
   display: flex;
@@ -1168,6 +1371,190 @@ body {
   flex-basis: 100%;
   font-size: 11px;
   color: #666;
+}
+
+/* ---- Saved notes: one card per note, a gap between them ---- */
+
+.note-list {
+  list-style: none;
+  margin: 0;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.note {
+  position: relative;
+  background: #161616;
+  border: 1px solid #2c2c2c;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+/* the head and the quote: a click goes to the passage */
+.note-open {
+  display: block;
+  width: 100%;
+  padding: 12px 34px 10px 12px; /* room on the right for the note's ✕ */
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.note-open:hover {
+  background: #1a1a1a;
+}
+
+.note-open:focus-visible {
+  outline: 2px solid #999;
+  outline-offset: -2px;
+}
+
+.note-head {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: #888;
+}
+
+/* why an equation's note kept the LaTeX the text layer gave it */
+.note-trouble {
+  margin: 4px 0 0;
+  color: #777;
+  font-size: 12px;
+}
+
+/* an equation's note: its LaTeX, rendered; it scrolls sideways when it is long */
+.note-math {
+  margin-top: 6px;
+  padding: 4px 2px;
+  overflow-x: auto;
+  color: #eee;
+  font-size: 15px;
+}
+
+.note-math .katex-display {
+  margin: 0.4em 0;
+}
+
+/* the LaTeX as written, when it does not render */
+.note-math-code {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #e66;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* the passage as the page prints it: a white page on the dark card */
+.note-crop {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  border: 1px solid #2c2c2c;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.note-quote,
+.note-thought {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* a long quote or thought: three lines, then the reader's choice to see it all */
+.clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* the quote is the note; the thought comes second */
+.note-quote {
+  margin-top: 4px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: #eee;
+}
+
+.note-thought {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #999;
+}
+
+.note-more {
+  margin-top: 1px;
+  padding: 5px 0; /* a 24px target, not a thin line of text */
+  background: none;
+  border: none;
+  color: #888;
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.note-more:hover {
+  color: #ddd;
+}
+
+/* one clear action, across the foot of the note */
+.note-ask {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  background: none;
+  border: none;
+  border-top: 1px solid #222;
+  color: #ccc;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.note-ask:hover {
+  background: #1f1f1f;
+  color: #eee;
+}
+
+/* inside the card, which clips: the ring goes inward */
+.note-ask:focus-visible,
+.note-more:focus-visible {
+  outline: 2px solid #999;
+  outline-offset: -2px;
+}
+
+.note-remove {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: #777;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.note-remove:hover,
+.note-remove:focus-visible {
+  color: #eee;
+  background: #242424;
 }
 
 /* an answer kept as a card, under its note or on its own */
@@ -1198,6 +1585,127 @@ body {
 .note-open-page {
   padding-bottom: 4px;
   cursor: pointer;
+}
+
+/* a passage's connections: four groups under tabs, one shown at a time */
+.conn {
+  padding: 4px 0 8px;
+}
+
+.conn-definition {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #ccc;
+}
+
+.conn-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.conn-tab {
+  padding: 3px 8px;
+  background: none;
+  border: 1px solid #2c2c2c;
+  border-radius: 10px;
+  color: #999;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.conn-tab.active {
+  border-color: #e0b76f;
+  color: #e6d7b8;
+}
+
+.conn-count {
+  color: #777;
+}
+
+.conn-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.conn-item {
+  position: relative;
+  padding: 8px 0;
+  border-top: 1px solid #242424;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.conn-authors {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #8a8a8a;
+}
+
+.conn-title {
+  color: #7fb3e6;
+  text-decoration: none;
+}
+
+.conn-title:hover {
+  text-decoration: underline;
+}
+
+.conn-year {
+  color: #888;
+}
+
+.conn-differs {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border: 1px solid #c0703a;
+  border-radius: 3px;
+  color: #e0955a;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+}
+
+.conn-quote {
+  margin: 6px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid #3a3a3a;
+  color: #aaa;
+  font-style: italic;
+}
+
+.conn-why {
+  margin: 4px 0 0;
+  color: #bbb;
+}
+
+.conn-save {
+  margin-top: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.conn-saved {
+  color: #7a9;
+  font-size: 12px;
+}
+
+.conn-remove {
+  position: absolute;
+  top: 6px;
+  right: 0;
+  padding: 0 4px;
+  background: none;
+  border: none;
+  color: #666;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.conn-remove:hover {
+  color: #eee;
 }
 
 /* the end of an answer in the agent log: what can be done with it */
@@ -1239,36 +1747,85 @@ body {
   border: 1px solid #2c2c2c;
   border-radius: 6px;
   background: #141414;
+  flex-shrink: 0; /* as tall as it says, never squeezed in the panel's column */
 }
 
-/* ---- Companion: one discreet offer, above the sidebar's panel ---- */
+/* ---- The page insight: the companion's one offer, a card floating over the foot of
+ the page (never in its flow), with a bar along its foot that runs out ---- */
 
-.companion {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid #2a2a2a;
-  background: #181612;
-}
-
-.companion-text {
-  flex: 1;
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
+.page-insight {
+  position: fixed;
+  z-index: 44;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  width: min(640px, calc(100vw - 32px));
+  padding: 12px 14px 16px;
+  background: #14161a;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
   color: #cfc8ba;
+  animation: insight-in 200ms ease-out;
 }
 
-.companion-text q {
+@keyframes insight-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+
+.page-insight-label {
+  grid-column: 1 / -1;
+  color: #8f8a80;
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+}
+
+.page-insight-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
   color: #e0d8c8;
 }
 
-.companion-actions {
+.page-insight-text q {
+  color: #f0e9da;
+}
+
+.page-insight-actions {
   display: flex;
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+
+/* the countdown: its fill shrinks linearly from the whole width to nothing */
+.page-insight-timer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 0 0 10px 10px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.page-insight-timer > div {
+  height: 100%;
+  background: #c9a227;
+  transform-origin: left;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-insight {
+    animation: none;
+  }
 }
 
 .companion-close {
@@ -1287,9 +1844,1007 @@ body {
 
 .settings-check {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   font-size: 13px;
   color: #ccc;
   cursor: pointer;
 }
+
+.settings-check input {
+  margin-top: 3px;
+}
+
+.settings-check .settings-note {
+  display: block;
+  margin-top: 4px;
+}
+
+/* ---- What the pointer rests on in the page: a float over the pointer's line ---- */
+
+.viewer-root {
+  position: relative;
+}
+
+.page-float {
+  --float-gap: 8px; /* the viewer leaves as much between a passage and its float */
+  position: absolute;
+  z-index: 20;
+  width: max-content;
+  max-width: min(360px, 60vw);
+  display: flex;
+  flex-direction: column;
+  transform: translateX(-50%);
+}
+
+/* a kept note's card: laid over the whole page under the viewer's bar, the card in
+   the center of the viewport over a scrim (index.css gives `.note-pop` its size).
+   The bar stays free, so its buttons keep working; a press anywhere else closes. */
+.page-float-layer {
+  position: fixed;
+  inset: 37px 0 0;
+  z-index: 45;
+  transform: none;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  width: auto;
+  max-width: none;
+  background: rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(2px);
+  animation: layer-in 140ms ease-out;
+}
+
+@keyframes layer-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* the corridor from a passage up to its float (or down, for one laid under it):
+ * invisible, and part of the float, so the pointer does not leave it on the way */
+.page-float::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: var(--float-gap);
+}
+
+.page-float[data-below]::after {
+  top: auto;
+  bottom: 100%;
+}
+
+.page-float:focus-within .page-menu,
+.page-menu:hover {
+  border-color: #333;
+}
+
+.page-menu {
+  display: flex;
+  align-items: stretch;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid #262626;
+  border-radius: 12px;
+  background: #101010;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+  animation: float-in 120ms ease-out;
+}
+
+/* plain labels in the pill: no boxes of their own, a soft fill only under the pointer and the focus */
+.page-menu-btn,
+.page-menu-btn:hover,
+.page-menu-btn:focus-visible {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #e6e6e6;
+  font: 500 13px/1.3 var(--sans, system-ui, sans-serif);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.page-menu-btn:hover,
+.page-menu-btn:focus-visible {
+  background: #2a2a2a;
+  color: #fff;
+}
+
+.page-menu-btn:focus-visible {
+  box-shadow: inset 0 0 0 1px #3d3d3d;
+}
+
+.page-menu-btn:first-child {
+  color: #fff;
+  font-weight: 600;
+}
+
+
+/* ---- A kept note's card, centered in the viewport over a scrim: what the note is,
+   then what the agent made of it in panes, then its foot. Charcoal, not black; roomy;
+   each part scrolls on its own, so the card never moves. ---- */
+.note-pop {
+  --line: rgba(255, 255, 255, 0.09);
+  display: grid;
+  /* the head keeps its content (a long quote then scrolls in it); the panes take the rest */
+  grid-template-rows: min-content minmax(0, 1fr);
+  width: min(1020px, 92vw);
+  max-height: min(86vh, 760px);
+  overflow: hidden;
+  padding: 24px 28px 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #14161a;
+  color: #e6e8ec;
+  font-size: 15px;
+  line-height: 1.6;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  animation: card-in 160ms ease-out;
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* what the note is: its line, its preview, the reader's comment; long, it scrolls,
+   and never past 240px */
+.note-pop-top {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 0 4px 16px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.note-pop-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  color: #8a8f99;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.note-pop-kind {
+  color: #eab308;
+  letter-spacing: 0.1em;
+}
+
+.note-pop-bar-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.note-pop-link,
+.note-pop-close {
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: #8a8f99;
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.note-pop-link:hover,
+.note-pop-link:focus-visible,
+.note-pop-close:hover,
+.note-pop-close:focus-visible {
+  color: #e6e8ec;
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  outline: none;
+}
+
+.note-pop-close {
+  font-size: 13px;
+  line-height: 1;
+}
+
+/* the source: the equation as the page prints it, or the words, centered and legible */
+.note-pop-source {
+  display: flex;
+  justify-content: center;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #1b1e24;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  color: #e6e8ec;
+}
+
+.note-pop-source .katex {
+  font-size: 1.25em;
+}
+
+.note-pop-quote {
+  margin: 0;
+  max-width: 72ch;
+  color: #e6e8ec;
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.note-pop-thought::before {
+  content: "YOUR NOTE · ";
+  color: #6f757e;
+  font-style: normal;
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+}
+
+.note-pop-thought {
+  margin: 10px 4px 0;
+  padding-left: 10px;
+  border-left: 2px solid #3a4048;
+  color: #a9aeb7;
+  font-style: italic;
+}
+
+.note-pop-crop {
+  display: block;
+  max-width: 100%;
+  max-height: 180px;
+  border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .note-pop,
+  .page-float-layer {
+    animation: none;
+  }
+}
+
+.note-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.note-tag {
+  padding: 1px 7px;
+  border: 1px solid #2f3d4a;
+  border-radius: 10px;
+  color: #7fa3c9;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+
+/* what the agent made of a note: one tab per artifact, and what is under the one
+   shown. The same on the note card and on the hovercard over the page. */
+.artifacts {
+  border-top: 1px solid #2a2a2a;
+}
+
+.artifact-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 6px 0 2px;
+  border-bottom: 1px solid #242424;
+}
+
+.artifact-tab {
+  position: relative;
+  padding: 4px 9px 6px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: #888;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.artifact-tab:hover,
+.artifact-tab:focus-visible {
+  color: #ddd;
+  outline: none;
+}
+
+.artifact-tab.on {
+  color: #eee;
+  border-bottom-color: #c9a227;
+}
+
+/* never asked for: a faint dot; a run in flight: an ellipsis; failed: a red dot */
+.artifact-tab[data-status="idle"]::after,
+.artifact-tab[data-status="error"]::after,
+.artifact-tab[data-status="loading"]::after {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #444;
+  vertical-align: 2px;
+}
+
+.artifact-tab[data-status="error"]::after {
+  background: #b5544a;
+}
+
+.artifact-tab[data-status="loading"]::after {
+  content: "…";
+  width: auto;
+  height: auto;
+  background: none;
+  color: #c9a227;
+}
+
+.artifact-pane {
+  padding: 6px 0 2px;
+}
+
+.artifact-status {
+  margin: 0 0 6px;
+  color: #999;
+  font-size: 12px;
+}
+
+.artifact-error {
+  color: #d08a80;
+}
+
+.artifact-again {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---- A note card: its kind, what is kept under it, and what the agent can do ---- */
+
+.artifact-run {
+  padding: 3px 10px;
+  border: 1px solid #333;
+  border-radius: 12px;
+  background: #1c1c1c;
+  color: #ccc;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.artifact-run:hover,
+.artifact-run:focus-visible {
+  color: #fff;
+  border-color: #4a4a4a;
+  outline: none;
+}
+
+.artifact-answer {
+  position: relative;
+  padding: 6px 26px 6px 0;
+}
+
+.artifact-answer + .artifact-answer {
+  border-top: 1px dashed #2a2a2a;
+}
+
+.artifact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+
+.artifact-when {
+  color: #666;
+  font-size: 11px;
+}
+
+.artifact-text {
+  max-height: 13rem;
+  overflow-y: auto;
+  color: #ddd;
+  font-size: 13px;
+}
+
+.artifact-text p {
+  margin: 0 0 6px;
+}
+
+.artifact-answer .motion-frame {
+  height: 200px;
+  margin: 4px 0 6px;
+}
+
+/* ---- The same, side by side, in the centered card: an asymmetric pair of panes
+   over a full-width foot. The panes scroll each on its own; the card's height comes
+   from `.note-pop`, and nothing of a pane is laid under the foot. ---- */
+.artifacts-split {
+  --pane: #1b1e24;
+  --line: rgba(255, 255, 255, 0.09);
+  display: grid;
+  /* the foot keeps its height (min-content); the panes give way and scroll */
+  grid-template-rows: minmax(0, 1fr) min-content;
+  min-height: 0;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--pane);
+}
+
+.artifact-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(380px, 0.85fr);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.artifact-cols[data-count="1"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.artifact-col {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+
+/* the plot and its sliders are never cut: the visualization's pane is worth this much,
+   and the card grows to it (within the height `.note-pop` allows) */
+.artifact-col-visualize {
+  min-height: min(360px, 40vh);
+}
+
+.artifact-col + .artifact-col {
+  border-left: 1px solid var(--line);
+}
+
+.artifact-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 20px 8px;
+}
+
+.artifact-col-title {
+  color: #eee;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.artifact-col-title[data-status="idle"],
+.artifact-col-title[data-status="error"] {
+  color: #8a8f99;
+}
+
+.artifact-col-title[data-status="error"]::after {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #b5544a;
+  vertical-align: 2px;
+}
+
+.artifact-col-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 20px 20px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  /* the pane's text fades out under its foot and in from its head while it scrolls */
+  background:
+    linear-gradient(var(--pane) 14px, rgba(27, 30, 36, 0)) top center / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.28), transparent) bottom center / 100% 10px no-repeat scroll,
+    linear-gradient(rgba(27, 30, 36, 0), var(--pane) 14px) bottom center / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.28), transparent) top center / 100% 10px no-repeat scroll,
+    var(--pane);
+}
+
+/* in a pane the pane scrolls: the answer is not cut off at a few lines */
+.artifacts-split .artifact-text {
+  max-height: none;
+  overflow: visible;
+  color: #e6e8ec;
+  font-size: 15px;
+  line-height: 1.6;
+  max-width: 62ch;
+}
+
+.artifacts-split .artifact-text p {
+  margin: 0 0 12px;
+}
+
+.artifacts-split .artifact-text ul,
+.artifacts-split .artifact-text ol {
+  padding-left: 22px;
+}
+
+.artifacts-split .artifact-text li {
+  margin: 0 0 6px;
+}
+
+.artifacts-split .artifact-answer {
+  padding: 0;
+}
+
+.artifacts-split .artifact-answer + .artifact-answer {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+
+.artifacts-split .artifact-answer .motion-frame {
+  height: 380px;
+  margin: 0 0 12px;
+  border-color: var(--line);
+  border-radius: 8px;
+}
+
+/* asking again is a pane-header action, not a pill of the pane's content */
+.artifact-again-btn,
+.artifact-col-head .artifact-run {
+  padding: 2px 8px;
+  border-color: transparent;
+  background: transparent;
+  color: #8a8f99;
+  font-size: 12px;
+}
+
+.artifact-col-head .artifact-run:hover,
+.artifact-col-head .artifact-run:focus-visible {
+  color: #e6e8ec;
+  border-color: var(--line);
+}
+
+.artifacts-split .artifact-status {
+  color: #8a8f99;
+  font-size: 13px;
+}
+
+.artifacts-split .artifact-run {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  padding: 6px 12px;
+}
+
+.artifact-asks {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.artifact-asks > summary {
+  color: #8a8f99;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.artifact-asks[open] > summary {
+  margin-bottom: 12px;
+}
+
+.artifact-asks .artifact-answer {
+  padding-right: 0;
+}
+
+/* the foot: the note's footnotes, then one bar with the note's actions. It never
+   overlaps a pane: the panes give it room. */
+.artifact-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--line);
+  max-height: 180px;
+}
+
+/* a long list of footnotes gives way and scrolls; the bar of actions never does */
+.artifact-footnotes {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.artifact-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.artifact-bar > .artifact-ask {
+  margin-right: auto;
+}
+
+/* footnotes: a rule with its name in the middle of it (a click unfolds the list), then
+ what the note rests on */
+.artifact-foot-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #8a8f99;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  list-style: none;
+  cursor: pointer;
+}
+
+.artifact-foot-label::-webkit-details-marker {
+  display: none;
+}
+
+.artifact-foot-label:hover,
+.artifact-foot-label:focus-visible {
+  color: #c9ced6;
+  outline: none;
+}
+
+.artifact-footnotes[open] > .artifact-foot-label {
+  margin-bottom: 6px;
+}
+
+.artifact-foot-label::before,
+.artifact-foot-label::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+
+.artifact-foot-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.artifact-foot {
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.artifact-foot + .artifact-foot {
+  margin-top: 3px;
+}
+
+.artifact-foot a {
+  color: #7fa3c9;
+  text-decoration: none;
+}
+
+.artifact-foot a:hover,
+.artifact-foot a:focus-visible {
+  color: #9cc;
+  text-decoration: underline;
+}
+
+.artifact-foot-by {
+  color: #777;
+}
+
+/* the reader's comment on the note, written in the foot's bar */
+.note-pop-comment {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.note-pop-comment-input {
+  flex: 1;
+  min-width: 200px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #e6e8ec;
+  font: inherit;
+  font-size: 13px;
+}
+
+.note-pop-comment-input:focus {
+  outline: none;
+  border-color: #6a8fb5;
+}
+
+/* a narrow screen: the panes stack, the note keeps its order, and the card
+   scrolls as one */
+@media (max-width: 860px) {
+  .note-pop {
+    max-height: calc(100vh - 37px - 32px);
+    overflow-y: auto;
+    display: block;
+  }
+
+  .artifacts-split,
+  .artifact-cols {
+    display: block;
+    overflow: visible;
+  }
+
+  .artifact-col {
+    display: block;
+  }
+
+  .artifact-col + .artifact-col {
+    border-left: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+  }
+
+  .artifact-col-body {
+    overflow: visible;
+    background: none;
+  }
+
+  .artifact-rail {
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+/* the empty sidebar: what notes are for, in three steps */
+.panel-steps {
+  margin: 4px 0 14px;
+  padding: 0 0 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #aaa;
+}
+
+.panel-steps strong {
+  display: block;
+  color: #ddd;
+  font-weight: 600;
+}
+
+.panel-steps em {
+  color: #eab308;
+  font-style: normal;
+}
+
+/* ---- The notes are a drawer over the left of the page, opened on demand from the
+ bar (Notes (N)), by a capture, or by "Open in Notes"; the page has the whole width
+ while it is closed. Under the viewer's bar, so the bar's buttons stay within reach. */
+.notes-drawer {
+  position: fixed;
+  z-index: 46;
+  top: 37px;
+  left: 0;
+  bottom: 0;
+  width: min(400px, 92vw);
+  display: flex;
+  flex-direction: column;
+  background: #111;
+  border-right: 1px solid #2a2a2a;
+  box-shadow: 14px 0 36px rgba(0, 0, 0, 0.45);
+  animation: drawer-in 160ms ease-out;
+}
+
+.notes-drawer[hidden] {
+  display: none;
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(-12px);
+    opacity: 0;
+  }
+}
+
+/* the notes list in the drawer is a quick lookup: each note is a row */
+.notes-drawer .note-open {
+  padding: 8px 34px 8px 12px;
+}
+
+.notes-drawer .note-meta {
+  margin-bottom: 0;
+}
+
+.notes-drawer .note-quote,
+.notes-drawer .note-thought {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #aaa;
+}
+
+.notes-drawer .note-list {
+  gap: 4px;
+}
+
+.notes-drawer .note-crop {
+  display: none;
+}
+
+.notes-drawer .note .katex-display {
+  margin: 2px 0 0;
+  font-size: 0.95em;
+}
+
+.notes-drawer .artifacts {
+  display: none;
+}
+
+.notes-drawer .note-tag {
+  font-size: 10px;
+}
+
+/* ---- The agent's conversation and the settings are sheets laid over the page,
+ opened from the viewer's bar or by an action ---- */
+
+.viewer-fill {
+  position: relative;
+}
+
+.side-sheet[hidden] {
+  display: none;
+}
+
+/* the bar stays over a sheet, so Agent and Settings stay within reach while one is open */
+.viewer-bar {
+  position: relative;
+  z-index: 50;
+}
+
+.side-sheet {
+  position: absolute;
+  z-index: 40;
+  top: 37px; /* under the viewer's bar, whose buttons stay within reach */
+  right: 0;
+  bottom: 0;
+  width: min(420px, 48vw);
+  display: flex;
+  flex-direction: column;
+  background: #111;
+  border-left: 1px solid #2a2a2a;
+  box-shadow: -14px 0 36px rgba(0, 0, 0, 0.45);
+  animation: sheet-in 160ms ease-out;
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateX(12px);
+    opacity: 0;
+  }
+}
+
+.side-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid #2a2a2a;
+  color: #eee;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.side-sheet-close {
+  padding: 2px 8px;
+}
+
+.viewer-tool {
+  color: #999;
+}
+
+.viewer-tool.on {
+  color: #facc15;
+}
+
+.viewer-gear {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  padding: 0;
+}
+
+/* ---- The notes list: a search, a filter by kind, and cards that say what they are ---- */
+
+.notes-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid #222;
+}
+
+.notes-search {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 9px;
+  border: 1px solid #2a2a2a;
+  border-radius: 8px;
+  background: #161616;
+  color: #ddd;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.notes-search:focus {
+  outline: none;
+  border-color: #3b82f6;
+}
+
+.notes-filter {
+  padding: 4px 6px;
+  border: 1px solid #2a2a2a;
+  border-radius: 8px;
+  background: #161616;
+  color: #ccc;
+  font: inherit;
+  font-size: 12px;
+}
+
+.note-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.note-pill,
+.note-badge {
+  padding: 1px 7px;
+  border-radius: 9px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #bbb;
+  background: #232323;
+}
+
+.note-pill-math {
+  background: rgba(250, 204, 21, 0.16);
+  color: #eab308;
+}
+
+.note-pill-figure {
+  background: rgba(107, 179, 224, 0.16);
+  color: #6fb3e0;
+}
+
+.note-pill-ok {
+  background: rgba(119, 170, 136, 0.16);
+  color: #7a9;
+}
+
+.note-pill-warn {
+  color: #b8925a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-sheet,
+  .notes-drawer {
+    animation: none;
+  }
+}
+

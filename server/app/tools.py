@@ -10,7 +10,7 @@ from typing import Any
 import pymupdf
 from fastapi.concurrency import run_in_threadpool
 
-from . import agents_md, motion, pdfs
+from . import agents_md, connections, motion, pdfs, research
 from .runtime import image_block
 
 
@@ -20,6 +20,9 @@ class ToolRegistry:
         # figures the tools of the exchange just read, as image blocks for the model:
         # the runtime sends them after the tools' results (a result itself is text)
         self.images: list[dict] = []
+        # the links the research tools returned in this conversation: the only ones a
+        # connection may carry (checked by show_connections)
+        self.found_urls: set[str] = set()
 
     def register(self, name: str, description: str, input_schema: dict, fn: Callable) -> None:
         self._tools[name] = {
@@ -145,10 +148,42 @@ def document_registry(reader_state, book: dict) -> ToolRegistry:
     def edit_agents_md(edits: dict) -> dict:
         return agents_md.map_edits(agents_md.agents_md_path(path), edits)
 
-    def show_equation_motion(**spec) -> dict:
-        """The plot's spec as the agent wrote it, checked: a flaw goes back as the result."""
-        problem = motion.check_spec(spec)
+    def shown(problem: str | None) -> dict:
+        """A spec as the agent wrote it, checked: a flaw goes back as the result."""
         return {"ok": True} if problem is None else {"error": problem}
+
+    def show_equation_motion(**spec) -> dict:
+        return shown(motion.check_spec(spec))
+
+    def show_phase_portrait(**spec) -> dict:
+        return shown(motion.check_phase(spec))
+
+    def researched(asked, *args) -> dict:
+        """A research tool's answer, its links remembered for show_connections; a
+        catalogue that could not be asked is said so, as the tool's result."""
+        try:
+            result = asked(*args)
+        except research.Unavailable as exc:
+            return {"error": f"The research catalogue could not be asked: {exc} Try another tool, or say so."}
+        registry.found_urls |= research.urls_in(result)
+        return result
+
+    def find_paper(title: str) -> dict:
+        return researched(research.find_paper, title)
+
+    def search_research(query: str, year_from: int | None = None, year_to: int | None = None) -> dict:
+        return researched(research.search, query, year_from, year_to)
+
+    def citations_of(paper_id: str) -> dict:
+        return researched(research.citations_of, paper_id)
+
+    def references_of(paper_id: str) -> dict:
+        return researched(research.references_of, paper_id)
+
+    def show_connections(**spec) -> dict:
+        """The connections as the agent wrote them, checked; a flaw goes back as the result."""
+        problem, clean = connections.check_spec(spec, frozenset(registry.found_urls))
+        return {"error": problem} if problem else {"ok": True, "shown": clean}
 
     registry.register(
         "get_reader_state",
@@ -193,6 +228,51 @@ def document_registry(reader_state, book: dict) -> ToolRegistry:
     )
     registry.register(
         "show_equation_motion", motion.TOOL_DESCRIPTION, motion.SPEC_SCHEMA, show_equation_motion
+    )
+    registry.register(
+        "show_phase_portrait", motion.PHASE_TOOL_DESCRIPTION, motion.PHASE_SCHEMA, show_phase_portrait
+    )
+    registry.register(
+        "find_paper",
+        "Finds the open document, or a paper named in it, in the research catalogues: the"
+        " closest matches first, each with its `paper_id`, which `citations_of` and"
+        " `references_of` take. Start of a search for connections.",
+        {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]},
+        find_paper,
+    )
+    registry.register(
+        "search_research",
+        "Searches the research literature (OpenAlex), the most cited matches first: title,"
+        " authors, year, link, abstract. `year_from` and `year_to` bound it in time."
+        " Rewrite the query when a search finds little: the passage's own terms, then the"
+        " idea in the words of another field.",
+        {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "year_from": {"type": "integer"},
+                "year_to": {"type": "integer"},
+            },
+            "required": ["query"],
+        },
+        search_research,
+    )
+    registry.register(
+        "citations_of",
+        "The papers citing this one (`paper_id`), most cited first. Each carries `contexts`"
+        " when the catalogue has them: the sentences in which it is cited, and `intents`"
+        " (background, methodology, result…). This is where echoes and interpretations come from.",
+        {"type": "object", "properties": {"paper_id": {"type": "string"}}, "required": ["paper_id"]},
+        citations_of,
+    )
+    registry.register(
+        "references_of",
+        "The papers this one cites (`paper_id`), most cited first: what shaped it.",
+        {"type": "object", "properties": {"paper_id": {"type": "string"}}, "required": ["paper_id"]},
+        references_of,
+    )
+    registry.register(
+        "show_connections", connections.TOOL_DESCRIPTION, connections.SPEC_SCHEMA, show_connections
     )
     registry.register(
         "read_agents_md",

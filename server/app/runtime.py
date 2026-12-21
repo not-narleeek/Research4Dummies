@@ -16,6 +16,19 @@ AUTH_FAILED_MESSAGE = (
 SYSTEM_GUIDE = Path(__file__).with_name("agent-guide.md").read_text()
 
 
+def system_guide(explain_style: str = "") -> str:
+    """The system prompt of a reading conversation: the guide, then what the reader
+    asked explanations to be like (their Settings, not anything a document said)."""
+    style = explain_style.strip()
+    if not style:
+        return SYSTEM_GUIDE
+    return (
+        f"{SYSTEM_GUIDE}\n\n## How the reader wants to be spoken to\n\n"
+        f"Standing requirement of the reader, set in the app's Settings; it holds over what a "
+        f"document's map says about them:\n\n{style}\n"
+    )
+
+
 def user_message(text: str, images: list[dict] | None = None) -> dict:
     """A message of the reader, with the figures it refers to as images:
     `{"type": "image", "media_type": "image/png", "data": <base64>}`."""
@@ -75,6 +88,20 @@ def message_with_notes(message: str, notes: list[dict], uncaptured: frozenset[st
             lines.append(f"Reader's note: {note['thought']}")
         if note["figure"]:
             lines.append(FIGURE_UNAVAILABLE if note["id"] in uncaptured else FIGURE_NOTE)
+        if note.get("math"):
+            lines.append(
+                (EQUATION_UNAVAILABLE if note["id"] in uncaptured else EQUATION_NOTE)
+                + (
+                    f" Its LaTeX: ${note['latex']}$"
+                    + (
+                        ", corrected by you against the page when it was saved."
+                        if note.get("latex_by") == "agent"
+                        else ", transcribed from the page's text layer and not checked: it may be wrong."
+                    )
+                    if note.get("latex")
+                    else ""
+                )
+            )
     return "\n".join(lines)
 
 
@@ -86,6 +113,14 @@ FIGURE_NOTE = (
 FIGURE_UNAVAILABLE = (
     "This note captures a figure (a graph, table, diagram or image), which is quoted only"
     " by the text inside it: its image could not be made."
+)
+EQUATION_NOTE = (
+    "This note captures an equation, attached to this message as an image of that part of"
+    " the page. Read the equation from the image, and give its LaTeX in your answer."
+)
+EQUATION_UNAVAILABLE = (
+    "This note captures an equation, quoted only by its text layer, which mangles it: its"
+    " image could not be made."
 )
 
 

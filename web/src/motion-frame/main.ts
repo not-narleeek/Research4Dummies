@@ -4,10 +4,12 @@
 // nothing the agent wrote is run.
 
 import { Parser } from "expr-eval";
+import { element, fmt, svg } from "./dom";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import "./motion.css";
 import type { FromFrame, MotionSpec, MotionSymbol, ToFrame } from "../lib/motion";
+import { showPhase } from "./phase";
 
 const SAMPLES = 120;
 const SWEEP_SECONDS = 4; // one run of the moving variable from end to end
@@ -15,8 +17,28 @@ const W = 320;
 const H = 200;
 const PAD = { left: 44, right: 10, top: 10, bottom: 24 };
 
-const SVG_NS = "http://www.w3.org/2000/svg";
 const root = document.getElementById("root")!;
+
+// the smallest an expression is set at; longer than that, it scrolls
+const MIN_EXPRESSION_PX = 9;
+
+// a long expression is shown whole, smaller, rather than cut at the frame's edge
+function fitExpression(expression: HTMLElement) {
+  expression.style.fontSize = "";
+  // the display is the one that scrolls when the math is wider than the frame
+  const display = expression.querySelector<HTMLElement>(".katex-display");
+  const over = display ? display.scrollWidth / display.clientWidth : 1;
+  if (over > 1) expression.style.fontSize = `${Math.max(MIN_EXPRESSION_PX, 13 / over)}px`;
+}
+
+function mount(figure: HTMLElement, expression: HTMLElement | null) {
+  root.append(figure);
+  if (expression) {
+    fitExpression(expression);
+    document.fonts.ready.then(() => fitExpression(expression));
+  }
+}
+
 
 const tell = (message: FromFrame) => window.parent.postMessage(message, "*");
 
@@ -25,54 +47,30 @@ const reportHeight = () =>
   tell({ source: "r4d-motion", type: "height", px: Math.ceil(root.getBoundingClientRect().height) });
 new ResizeObserver(reportHeight).observe(root);
 
-function element<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-
-function svg<K extends keyof SVGElementTagNameMap>(tag: K, className?: string): SVGElementTagNameMap[K] {
-  const el = document.createElementNS(SVG_NS, tag);
-  if (className) el.setAttribute("class", className);
-  return el;
-}
-
-function fmt(n: number): string {
-  if (!Number.isFinite(n)) return "–";
-  const abs = Math.abs(n);
-  return abs !== 0 && (abs < 0.01 || abs >= 10000)
-    ? n.toExponential(1)
-    : String(Number(n.toPrecision(3)));
-}
-
 function show(spec: MotionSpec) {
   root.replaceChildren();
   const figure = element("figure", "motion");
   figure.append(element("figcaption", "motion-title", spec.title || "The equation in movement"));
 
   // the expression as display math: the agent's LaTeX, else the expression as written
+  let expression: HTMLDivElement | null = null;
   try {
     const source = spec.latex?.trim() || spec.expression.replace(/\*/g, " \\cdot ");
-    const expression = element("div", "motion-expression");
+    expression = element("div", "motion-expression");
     expression.innerHTML = katex.renderToString(source, { throwOnError: false, displayMode: true });
     figure.append(expression);
   } catch {
     // shown without it: the plot below is the point
   }
 
-  let parsed: ReturnType<typeof Parser.parse> | null = null;
+  let parsed
   try {
     parsed = Parser.parse(spec.expression);
   } catch {
     figure.append(element("p", "motion-problem", "This expression could not be plotted."));
   }
   if (parsed === null) {
-    root.append(figure);
+    mount(figure, expression);
     return;
   }
 
@@ -217,7 +215,7 @@ function show(spec: MotionSpec) {
     list.append(row);
   });
   figure.append(list);
-  root.append(figure);
+  mount(figure, expression);
 
   // the run: the moving variable goes from its min to its max and back, and over again
   let raf: number | null = null;
@@ -259,6 +257,8 @@ function show(spec: MotionSpec) {
 
 window.addEventListener("message", (event: MessageEvent<ToFrame>) => {
   if (event.data?.source !== "r4d-motion" || !event.data.spec) return;
-  show(event.data.spec);
+  const spec = event.data.spec;
+  if ("kind" in spec) showPhase(spec, root);
+  else show(spec);
 });
 tell({ source: "r4d-motion", type: "ready" });

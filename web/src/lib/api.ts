@@ -39,6 +39,7 @@ export type Answer = {
   answer: string; // markdown, as the agent gave it
   note: number | null;
   motion?: MotionSpec | null; // the equation-in-movement plot it showed, as its spec
+  artifact: "explain" | "visualize" | "connections" | "ask" | null; // what the app asked for; null: the reader's own question, kept
   created_at: string; // ISO-8601 UTC
   card: string;
 };
@@ -54,24 +55,46 @@ export type Highlight = {
   id: string;
   page: number;
   quads: Quad[]; // one per text line
+  content_id: string; // the element of the page this note is of: its page and the box around its boxes
   quote: string;
   thought: string;
   figure: boolean; // the note captures a figure; its quote is the text inside it
+  math: boolean; // the note captures an equation, kept whole
+  latex: string | null; // an equation's LaTeX, transcribed from the page; null when none was made
+  latex_by: "layer" | "agent" | null; // who made it: the text layer, or the agent correcting it
   number: number; // its card's number, shown as NO. n
   created_at: string; // ISO-8601 UTC
   card: string; // the markdown card beside the PDF, relative to the sidecar folder
 };
 
 /** A selection that is waiting to be saved or cancelled. A figure's is one box and
- * `figure` is set; its quote is the text inside it. */
-export type Capture = { page: number; quads: Quad[]; quote: string; figure?: boolean };
+ * `figure` is set; its quote is the text inside it. An equation's is one box with
+ * `math` set and its LaTeX, when the page's text layer gave one. */
+export type Capture = {
+  page: number;
+  quads: Quad[];
+  quote: string;
+  figure?: boolean;
+  math?: boolean;
+  latex?: string | null;
+  latex_by?: "layer" | "agent"; // who made the LaTeX: the text layer, or the agent correcting it
+  latexTrouble?: string; // why the agent's check left the first reading as it is
+};
+/** The quote of a figure that holds no text: the crop of its note is what it shows. */
+export const FIGURE_QUOTE = "[Figure]";
+/** The quote of an equation whose text layer is empty. */
+export const EQUATION_QUOTE = "[Equation]";
 
-/** A run of text (one box per line) or a figure the reader can hover and click. */
+/** A run of text (one box per line), an equation or a figure the reader can hover
+ * and click. Text is selected by dragging over it; an equation and a figure are
+ * kept whole. */
 export type PageBlock = {
-  kind: "text" | "figure";
+  kind: "text" | "figure" | "math";
   bbox: Quad; // in PDF points from the top-left of the unrotated page
   lines: Quad[];
   text: string;
+  mathKind?: "block"; // an equation's; a formula set inside a sentence is an `inline` run of its text block
+  inline?: [Quad, string][]; // the formulas inside a text block: each its box and its text
 };
 
 export type PageBlocks = { page: number; width: number; height: number; blocks: PageBlock[] };
@@ -103,21 +126,26 @@ export type MappingJob = {
 
 export type Memory = { agents_md: boolean; path: string | null; job: MappingJob | null };
 
+export type ProviderType = "api-key" | "local" | "oauth-claude";
+
 export type ProviderRow = {
-  type: "api-key" | "local" | "oauth-claude";
-  connected: boolean;
+  type: ProviderType;
+  connected: boolean; // configured, and its credentials not known to be rejected
   model?: string;
   base_url?: string;
-  detail?: string;
+  detail?: string; // why a configured provider cannot be used
+  provider?: string; // api-key only: anthropic | openai | glm | custom
 };
 
 export type ProvidersResponse = {
-  active: string | null;
+  active: ProviderType | null;
   providers: ProviderRow[];
 };
 
+export type ApiProvider = "anthropic" | "openai" | "custom" | "glm";
+
 export type ApiKeyPayload = {
-  provider: "anthropic" | "openai" | "custom" | "glm";
+  provider: ApiProvider;
   model: string;
   base_url?: string;
   api_key: string;
@@ -186,14 +214,44 @@ export const removeBook = (id: string) => send<void>("DELETE", `/api/books/${id}
 export const fetchHighlights = (id: string) =>
   getJson<Highlight[]>(`/api/books/${id}/highlights`);
 
-export const saveHighlight = (id: string, capture: Capture, thought: string) =>
-  postJson<Highlight>(`/api/books/${id}/highlights`, { ...capture, thought });
+export const saveHighlight = (id: string, capture: Capture, thought: string) => {
+  const { latexTrouble: _trouble, ...note } = capture;
+  return postJson<Highlight>(`/api/books/${id}/highlights`, { ...note, thought });
+};
+
+/** Have the agent read a captured equation from its page and correct the LaTeX its
+ * text layer was transcribed to: the corrected LaTeX, or why it was not corrected. */
+export const checkEquationLatex = (id: string, capture: Capture) =>
+  postJson<{ latex: string | null; checked: boolean; detail: string }>(
+    `/api/books/${id}/pages/${capture.page}/equation/check`,
+    { quads: capture.quads, latex: capture.latex ?? "", text: capture.quote },
+  );
 
 export const removeHighlight = (id: string, highlightId: string) =>
   send<void>("DELETE", `/api/books/${id}/highlights/${highlightId}`);
 
+/** Put the reader's comment on a kept note, in place of the one it had. */
+export const setNoteThought = (id: string, highlightId: string, thought: string) =>
+  send<Highlight>("PUT", `/api/books/${id}/highlights/${highlightId}/thought`, { thought });
+
+/** The region of its page a note anchors, as the page prints it: the text layer
+ * mangles equations and figures. */
+export const highlightCropUrl = (bookId: string, highlightId: string) =>
+  `/api/books/${bookId}/highlights/${highlightId}/crop`;
+
 export const fetchPageBlocks = (id: string, page: number) =>
   getJson<PageBlocks>(`/api/books/${id}/pages/${page}/blocks`);
+
+/** The text of what the reader selected on a page: the words inside the boxes. */
+export const selectionText = (id: string, page: number, quads: Quad[]) =>
+  postJson<{ text: string }>(`/api/books/${id}/pages/${page}/text`, { quads });
+
+/** The equation inside a box of a page: its text, and its LaTeX (null when the page's
+ * text layer gave none). */
+export const equationIn = (id: string, page: number, bbox: Quad) =>
+  postJson<{ text: string; latex: string | null }>(`/api/books/${id}/pages/${page}/equation`, {
+    quads: [bbox],
+  });
 
 /** Write the book's notes into one `<title>.notes.md` beside its PDF. */
 export const exportNotes = (id: string) =>
@@ -205,7 +263,18 @@ export const mapDocument = (id: string) => postJson<Memory>(`/api/books/${id}/me
 /** The link to an exported notes file (a download once it exists). */
 export const notesDownloadUrl = (id: string) => `/api/books/${id}/notes.md`;
 
-export type Preferences = { cover_style: CoverStyle; companion: boolean };
+export type PageMode = "single" | "double";
+
+/** Preferences that are not about one book. `s2_key_set` says whether a Semantic
+ * Scholar key is stored; the key itself never leaves the keychain. */
+export type Preferences = {
+  cover_style: CoverStyle;
+  companion: boolean;
+  companion_gap: 30 | 60 | 120 | 300; // seconds between two offers on one document
+  page_mode: PageMode; // how a document opens
+  explain_style: string; // how the reader wants the agent to explain, in their words
+  s2_key_set: boolean;
+};
 
 export const fetchPreferences = () => getJson<Preferences>("/api/preferences");
 
@@ -214,6 +283,12 @@ export const setPreferences = (change: Partial<Preferences>) =>
   send<void>("PUT", "/api/preferences", change);
 
 export const setCoverStyle = (cover_style: CoverStyle) => setPreferences({ cover_style });
+
+/** Store the Semantic Scholar key that lifts its rate limit; an empty key is refused. */
+export const setS2Key = (api_key: string) =>
+  send<void>("PUT", "/api/preferences/semantic-scholar-key", { api_key });
+
+export const clearS2Key = () => send<void>("DELETE", "/api/preferences/semantic-scholar-key");
 
 /** The companion's one offer for a page the reader rests on: why the page is hard
  * (`hotspot`) or a question the reader left open on it (`thread`), with the message
@@ -242,8 +317,13 @@ export const startOAuth = () =>
 
 export const fetchOAuthStatus = () => getJson<OAuthStatus>("/api/providers/oauth-claude/status");
 
-export const disconnectProviders = () =>
-  postJson<void>("/api/providers/disconnect", {});
+/** Make a connected provider the one the agent uses. */
+export const activateProvider = (type: ProviderType) =>
+  postJson<void>(`/api/providers/${type}/activate`, {});
+
+/** Forget one provider: its config entry and its keychain secret. */
+export const disconnectProvider = (type: ProviderType) =>
+  postJson<void>(`/api/providers/${type}/disconnect`, {});
 
 /** Forget a book's conversation: the next message starts a new one. */
 export const resetConversation = (bookId: string) =>
@@ -254,11 +334,61 @@ export const fetchAnswers = (bookId: string) => getJson<Answer[]>(`/api/books/${
 /** Keep an answer as a card beside the PDF: on the page of the first note it refers to. */
 export const saveAnswer = (
   bookId: string,
-  kept: { question: string; answer: string; notes: string[]; motion?: MotionSpec },
+  kept: {
+    question: string;
+    answer: string;
+    notes: string[];
+    motion?: MotionSpec;
+    artifact?: "explain" | "visualize" | "connections" | "ask"; // what the app asked for
+  },
 ) => postJson<Answer>("/api/agent/answers", { book: bookId, ...kept });
 
 export const removeAnswer = (answerId: string) =>
   send<void>("DELETE", `/api/agent/answers/${answerId}`);
+
+/** The four groups a passage's connections come in. */
+export const CONNECTION_GROUPS = ["echoes", "interpretations", "before", "after"] as const;
+export type ConnectionGroup = (typeof CONNECTION_GROUPS)[number];
+
+/** One paper connected to a passage: what the agent showed, and what a kept card holds. */
+export type ConnectionItem = {
+  title: string;
+  authors: string;
+  year: number | null;
+  url: string; // found by a research tool; the server refuses any other
+  why: string; // 1-2 sentences on the connection
+  quote: string; // echoes only: the citing sentence
+  differs: boolean; // interpretations only: reads the passage against the grain
+  category: ConnectionGroup;
+};
+
+/** What the `show_connections` tool shows: a definition of the passage and the four groups. */
+export type ConnectionSpec = {
+  definition: string;
+  groups: Record<ConnectionGroup, ConnectionItem[]>;
+};
+
+/** A connection kept as a card beside the PDF, on the note it was found for (`note`). */
+export type Connection = ConnectionItem & {
+  id: string;
+  number: number; // its card's number
+  page: number;
+  note: number | null;
+  created_at: string;
+  card: string;
+};
+
+export const fetchConnections = (bookId: string) =>
+  getJson<Connection[]>(`/api/books/${bookId}/connections`);
+
+/** Keep one shown connection as a card, on the page of the note it was found for. */
+export const saveConnection = (
+  bookId: string,
+  kept: { note: string | null; category: ConnectionGroup; item: ConnectionItem },
+) => postJson<Connection>(`/api/books/${bookId}/connections`, kept);
+
+export const removeConnection = (bookId: string, connectionId: string) =>
+  send<void>("DELETE", `/api/books/${bookId}/connections/${connectionId}`);
 
 export type AgentEvent =
   | { type: "text_delta"; text: string }

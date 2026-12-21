@@ -68,6 +68,15 @@ def test_the_agent_is_guided(monkeypatch):
     connector = use_connector(monkeypatch, ANSWER_TURN)
     chat("which page?")
     assert "Lead with the answer" in connector.system
+    assert "How the reader wants to be spoken to" not in connector.system
+
+
+def test_the_agent_explains_the_way_the_reader_asked(isolated_app_state, monkeypatch):
+    connector = use_connector(monkeypatch, ANSWER_TURN)
+    config_store.write_config({"explain_style": "Intuition before formalism; I know calculus."})
+    chat("why does it hold?")
+    assert "Intuition before formalism" in connector.system
+    assert connector.system.index("How the reader wants") > connector.system.index("Lead with the answer")
 
 
 def test_chat_without_a_connected_provider():
@@ -320,9 +329,10 @@ def test_the_agent_reads_the_open_book_with_tools(folder, make_pdf, import_folde
     # the tools are offered with the book, and only then
     assert {t["name"] for t in connector.tools[0]} == {
         "get_reader_state", "read_page", "get_document_map", "search_document",
-        "show_equation_motion",
+        "show_equation_motion", "show_phase_portrait",
         "read_agents_md",
         "edit_agents_md",
+        "find_paper", "search_research", "citations_of", "references_of", "show_connections",
     }
     bare = use_connector(monkeypatch, ANSWER_TURN)
     chat("no book open")
@@ -521,3 +531,67 @@ def test_what_makes_a_motion_spec_acceptable():
     assert "not a number" in motion.check_spec(
         {**PROFIT, "constants": {"P0": "1", "L": 10}}
     )
+
+
+PREDATOR_PREY = {  # lotka-volterra, rabbits x and foxes y
+    "x": {"name": "x", "label": "prey x", "min": 0, "max": 4, "value": 2},
+    "y": {"name": "y", "label": "predators y", "min": 0, "max": 4, "value": 1},
+    "dx": "x*(1 - y/2)",
+    "dy": "y*(x/2 - 1)",
+}
+
+
+def test_what_makes_a_phase_portrait_acceptable():
+    assert motion.check_phase(PREDATOR_PREY) is None
+    assert "Every symbol needs a name" in motion.check_phase({**PREDATOR_PREY, "y": "y"})
+    assert "needs min < max" in motion.check_phase(
+        {**PREDATOR_PREY, "y": {**PREDATOR_PREY["y"], "min": 4}}
+    )
+    assert "In `dx`" in motion.check_phase({**PREDATOR_PREY, "dx": "2x"})
+    assert "not among the spec's" in motion.check_phase({**PREDATOR_PREY, "dy": "y*k"})
+    assert motion.check_phase({**PREDATOR_PREY, "dy": "y*(k - 1)", "constants": {"k": 0.5}}) is None
+    assert "not a number" in motion.check_phase(
+        {**PREDATOR_PREY, "constants": {"k": "2"}, "dy": "y*(k - 1)"}
+    )
+
+
+def test_a_phase_portrait_is_shown_and_its_flaws_go_back(monkeypatch, folder, make_pdf, import_folder):
+    make_pdf(folder / "book.pdf", title="Systems", pages=1)
+    book = import_folder(folder)["added"][0]
+    bad = {**PREDATOR_PREY, "dx": "x*y + z"}
+    use_connector(
+        monkeypatch,
+        [{"type": "tool_call", "id": "p1", "name": "show_phase_portrait", "input": bad}, END],
+        [{"type": "tool_call", "id": "p2", "name": "show_phase_portrait", "input": PREDATOR_PREY}, END],
+        [{"type": "text_delta", "text": "The streams loop."}, END],
+    )
+    events = chat("show the phase portrait", book=book["id"])
+    shown = [e for e in events if e["type"] == "tool_result" and e["name"] == "show_phase_portrait"]
+    assert "'z' is not among" in shown[0]["result"]["error"]
+    assert shown[1]["result"] == {"ok": True}
+
+
+def test_an_artifact_says_what_the_app_asked_for(folder, make_pdf, import_folder):
+    book = paper(folder, make_pdf, import_folder)
+    note = capture(book, page=2, quote="zygotes", thought="")
+
+    kept = client.post(
+        "/api/agent/answers",
+        json={
+            "book": book["id"],
+            "question": "@No.1 Explain this passage",
+            "answer": "A zygote is a fertilised egg.",
+            "notes": [note["id"]],
+            "artifact": "explain",
+        },
+    )
+    assert kept.status_code == 201
+    answer = kept.json()
+    assert answer["artifact"] == "explain"
+    card = folder / "book.r4d" / answer["card"]
+    assert "artifact: explain\ntrigger: 1\n---" in card.read_text()
+    assert client.get(f"/api/books/{book['id']}/answers").json() == [answer]
+    assert client.post(
+        "/api/agent/answers",
+        json={"book": book["id"], "question": "q", "answer": "a", "artifact": "guess"},
+    ).status_code == 422

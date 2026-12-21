@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { FromFrame, MotionSpec } from "../lib/motion";
+import type { FromFrame, MotionSpec, PhaseSpec } from "../lib/motion";
 
 /**
  * An equation in movement, drawn in a sandboxed frame: the frame runs scripts and has
@@ -7,7 +7,7 @@ import type { FromFrame, MotionSpec } from "../lib/motion";
  * only its own scripts, styles and fonts. It is told the spec once it listens, and
  * says how tall it is so the frame fits what it shows.
  */
-export default function EquationMotion({ spec }: { spec: MotionSpec }) {
+export default function EquationMotion({ spec }: { spec: MotionSpec | PhaseSpec }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [listening, setListening] = useState(false);
   const [height, setHeight] = useState<number | null>(null);
@@ -34,7 +34,7 @@ export default function EquationMotion({ spec }: { spec: MotionSpec }) {
       className="motion-frame"
       src={`${import.meta.env.BASE_URL}motion.html`}
       sandbox="allow-scripts"
-      title={spec.title || "The equation in movement"}
+      title={spec.title || ("kind" in spec ? "Phase portrait" : "The equation in movement")}
       style={height === null ? undefined : { height: height + 2 }}
     />
   );

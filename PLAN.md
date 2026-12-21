@@ -70,7 +70,24 @@ Lifecycle: **bootstrap job** (async, interruptible, progress shown in companion 
 
 One markdown file per saved explanation/visualization: front-matter (`id, page, section, trigger-quote, kind: explain|visualize|qa|connection, created`) + body (markdown/KaTeX + artifact spec). Unsaved ephemeral cards are also kept (session cache) so nothing streams away. Card list lives in the panel with jump-to-anchor.
 
-### 3.3 Agent connectors (G1)
+### 3.3 Settings
+
+Everything that is not about one book lives in the SETTINGS tab of the reader's sidebar, in four groups. Values are the reader's, kept in the app's config file (`config_store`), secrets in the keychain; none is ever written from document content.
+
+| Group | Setting | What it does | Status |
+|-------|---------|--------------|--------|
+| Agent | API key · Local model · Claude subscription | One card per connector: connect, switch the one in use, disconnect one without losing the others | built |
+| Explaining | How to explain things to you | Free text (≤ 600 chars) appended to the agent's system prompt for every reading conversation; it holds over a document's map | built |
+| Reading | Open documents in | Page mode (one / two pages) a document opens in | built |
+| Reading | Offer help on the pages a document gets hard | The companion on or off | built |
+| Reading | At most one offer | 30 s / 1 / 2 / 5 min between two offers on one document | built |
+| Research | Semantic Scholar API key | Lifts the catalogue's rate limit for finding connections; keychain, never returned | built |
+| Library | Covers | page 1 / art; set where it shows, in the library toolbar | built, stays there |
+| Agent | Model per task class | A local model for chat-like explains, a strong one for math and vision | v2 (§7), not built |
+
+Not settings on purpose: where sidecars and notes are written (always beside the PDF, G7), the viewer's zoom and mode toggle (per view, on the toolbar), and anything a document says about the reader (that belongs to its `AGENTS.md`, and the Explaining setting outranks it).
+
+### 3.4 Agent connectors (G1)
 
 One `AgentRuntime` interface — `stream(messages, tools, images)` with tool-calls — three connector implementations:
 

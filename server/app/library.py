@@ -38,6 +38,14 @@ CREATE TABLE IF NOT EXISTS answers (
     created_at  TEXT NOT NULL,
     note_id     TEXT  -- the note the answer hangs on; NULL when it was about none
 );
+CREATE TABLE IF NOT EXISTS connections (
+    id          TEXT PRIMARY KEY,
+    book_id     TEXT NOT NULL,
+    page        INTEGER NOT NULL,
+    card        TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    note_id     TEXT  -- the note the connection was found for; NULL when it was none
+);
 CREATE TABLE IF NOT EXISTS highlights (
     id          TEXT PRIMARY KEY,
     book_id     TEXT NOT NULL,
@@ -57,6 +65,7 @@ MIGRATIONS = {
 SESSION_GAP_MINUTES = 30  # a reading resumed later than this is another session
 
 FIGURE_QUOTE = "[Figure]"  # the quote of a figure that holds no text
+EQUATION_QUOTE = "[Equation]"  # the quote of an equation whose text layer is empty
 
 # most recently read first; never-read books alphabetically underneath those
 LIST_ORDER = "last_read_at IS NULL, last_read_at DESC, title COLLATE NOCASE"
@@ -109,7 +118,9 @@ def refresh_reading_state(book_id: str) -> None:
     text = agents_md.read(path)
     if text is None:
         return
-    cards = len(list_highlights(book)) + len(list_answers(book))
+    from . import connections as kept
+
+    cards = len(list_highlights(book)) + len(list_answers(book)) + len(kept.list_connections(book))
     path.write_text(
         agents_md.replace_section(
             text, "Reading state", agents_md.reading_state(book["last_page"], book["sessions"], cards)
@@ -126,7 +137,9 @@ def refresh_cards(book: dict) -> None:
         return
     path.write_text(
         agents_md.replace_section(
-            text, "Companion cards", agents_md.cards_table(list_highlights(book), list_answers(book))
+            text,
+            "Companion cards",
+            agents_md.cards_table(list_highlights(book), list_answers(book), _connections(book)),
         ),
         encoding="utf-8",
     )
@@ -158,11 +171,18 @@ def export_notes(book: dict) -> dict | None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         sidecars.render_notes(
-            book["title"], book["author"], notes, exported=_now()[:10], answers=answers
+            book["title"], book["author"], notes, exported=_now()[:10], answers=answers,
+            connections=_connections(book),
         ),
         encoding="utf-8",
     )
     return {"path": str(path), "file": path.name, "notes": len(notes), "answers": len(answers)}
+
+
+def _connections(book: dict) -> list[dict]:
+    from . import connections
+
+    return connections.list_connections(book)
 
 
 def _book(row: sqlite3.Row) -> dict:
@@ -288,17 +308,50 @@ def remove_book(book_id: str) -> bool:
     return cur.rowcount > 0
 
 
+ELEMENT_SLACK = 0.5  # points two anchors may differ by and still be one element of the page
+
+
+def same_element(a: list, b: list) -> bool:
+    """Whether two anchors lie on one element of a page: as many boxes, each where
+    the other's is (to the slack, for the page laid out at another zoom)."""
+    return len(a) == len(b) and all(
+        abs(x[0] - y[0]) <= ELEMENT_SLACK and abs(x[1] - y[1]) <= ELEMENT_SLACK
+        and abs(x[2] - y[2]) <= ELEMENT_SLACK and abs(x[3] - y[3]) <= ELEMENT_SLACK
+        for x, y in zip(a, b, strict=True)
+    )
+
+
+NOTE_FIELDS = (  # what a note is made of, as the app hands it out
+    "id", "page", "quads", "content_id", "card", "created_at", "number", "quote", "thought",
+    "figure", "math", "latex", "latex_by",
+)
+
+def content_id(page: int, quads: list) -> str:
+    """The stable name of an element of a page: its page and the box around its
+    boxes, in whole points."""
+    left = min(q[0] for q in quads)
+    top = min(q[1] for q in quads)
+    return (
+        f"p{page}:{left:.0f}:{top:.0f}:{max(q[0] + q[2] for q in quads):.0f}:"
+        f"{max(q[1] + q[3] for q in quads):.0f}"
+    )
+
+
 def _highlight(row: sqlite3.Row, card: dict) -> dict:
     return {
         "id": row["id"],
         "page": row["page"],
         "quads": json.loads(row["quads"]),
+        "content_id": content_id(row["page"], json.loads(row["quads"])),
         "card": f"cards/{Path(row['card']).name}",
         "created_at": row["created_at"],
         "number": card["number"],
         "quote": card["quote"],
         "thought": card["thought"],
         "figure": bool(row["figure"]),
+        "math": card.get("math", False),
+        "latex": card.get("latex"),
+        "latex_by": card.get("latex_by"),  # "layer": transcribed from the text layer; "agent": corrected
     }
 
 
@@ -360,35 +413,74 @@ def referenced_notes(highlight_ids: list[str]) -> list[dict]:
     return notes
 
 
-def figure_crop(note: dict) -> bytes | None:
-    """The figure a note captured, cropped from its page as it is displayed; None
+def get_highlight(book: dict, highlight_id: str) -> dict | None:
+    """One saved note of the book, its note read from its card and the book's file
+    under `book_path`; None when it is unknown or its card was deleted by hand."""
+    with _db() as con:
+        row = con.execute(
+            "SELECT * FROM highlights WHERE id = ? AND book_id = ?",
+            (highlight_id, book["id"]),
+        ).fetchone()
+    if row is None:
+        return None
+    card = sidecars.read_card(Path(row["card"]))
+    if card is None:
+        return None
+    return {**_highlight(row, card), "book_path": book["path"]}
+
+
+CROP_MARGIN = 4  # points around what a note anchors: the edges of its glyphs are not cut
+
+
+def note_crop(note: dict) -> bytes | None:
+    """The region of its page a note anchors, cropped from the page as it is
+    displayed: what the text layer cannot carry, an equation or a figure. None
     when it cannot be rendered."""
-    left = min(q[0] for q in note["quads"])
-    top = min(q[1] for q in note["quads"])
-    rect = (
-        left,
-        top,
-        max(q[0] + q[2] for q in note["quads"]) - left,
-        max(q[1] + q[3] for q in note["quads"]) - top,
+    return pdfs.crop_region(
+        Path(note["book_path"]), note["page"], note_region(note["quads"])
     )
-    return pdfs.crop_region(Path(note["book_path"]), note["page"], rect)
 
 
 def add_highlight(
-    book: dict, page: int, quads: list[list[float]], quote: str, thought: str, figure: bool = False
+    book: dict, page: int, quads: list[list[float]], quote: str, thought: str, figure: bool = False,
+    math: bool = False, latex: str | None = None, latex_by: str = "layer",
 ) -> dict:
     """Save a captured passage: its note as a card beside the PDF, its anchor in SQLite.
 
     A figure's note (a graph, table, diagram or image) keeps the text inside the
-    figure as its quote; the box it fills is its anchor.
+    figure as its quote; the box it fills is its anchor. An equation's note keeps the
+    LaTeX it was transcribed to (`latex`, None when the text layer gave none), beside
+    the text as the layer has it, `latex_by` saying who made it ("layer", or "agent"
+    when the agent corrected the reading before the note was saved).
+
+    An element kept again is the note already kept of it: the same words on the same
+    boxes of the same page give that note, with the new thought when it had none.
     """
+    words = " ".join(quote.split())
+    for kept in list_highlights(book):
+        if (
+            kept["page"] == page
+            and " ".join(kept["quote"].split()) == words
+            and same_element(kept["quads"], quads)
+        ):
+            card_path = Path(_card_path(book, kept["id"]))
+            if thought.strip() and not kept["thought"].strip():
+                sidecars.set_thought(card_path, thought)
+                kept = {**kept, "thought": thought.strip()}
+            # an equation kept again with a reading the agent checked, or where the
+            # note had none, takes that reading
+            if kept["math"] and latex is not None and (latex_by == "agent" or kept["latex"] is None):
+                sidecars.set_latex(card_path, latex, latex_by)
+                kept = {**kept, "latex": latex, "latex_by": latex_by}
+            return {key: kept[key] for key in NOTE_FIELDS}
     cards = sidecars.cards_dir(Path(book["path"]))
     cards.mkdir(parents=True, exist_ok=True)
     number = sidecars.next_card_number(cards)
     created = _now()
     card_path = cards / f"{number:04d}-{sidecars.slug(quote)}.md"
     sidecars.write_card(
-        card_path, number=number, page=page, quote=quote, thought=thought, created=created
+        card_path, number=number, page=page, quote=quote, thought=thought, created=created,
+        math=math, latex=latex, latex_by=latex_by,
     )
     highlight_id = uuid.uuid4().hex
     with _db() as con:
@@ -402,13 +494,45 @@ def add_highlight(
         "id": highlight_id,
         "page": page,
         "quads": quads,
+        "content_id": content_id(page, quads),
         "card": f"cards/{card_path.name}",
         "created_at": created,
         "number": number,
         "quote": quote,
         "thought": thought,
         "figure": figure,
+        "math": math,
+        "latex": latex,
+        "latex_by": latex_by if latex is not None else None,
     }
+
+
+def _card_path(book: dict, highlight_id: str) -> str:
+    with _db() as con:
+        row = con.execute(
+            "SELECT card FROM highlights WHERE id = ? AND book_id = ?", (highlight_id, book["id"])
+        ).fetchone()
+    return row["card"]
+
+def set_note_thought(book: dict, highlight_id: str, thought: str) -> dict | None:
+    """Put the reader's comment on a kept note in place of the one it had; the note
+    as it now is, or None when the highlight is unknown."""
+    if get_highlight(book, highlight_id) is None:
+        return None
+    sidecars.set_thought(Path(_card_path(book, highlight_id)), thought)
+    return get_highlight(book, highlight_id)
+
+
+def note_region(quads: list) -> tuple[float, float, float, float]:
+    """The box around a note's boxes, on its page as displayed, grown by the margin."""
+    left = min(q[0] for q in quads) - CROP_MARGIN
+    top = min(q[1] for q in quads) - CROP_MARGIN
+    return (
+        left,
+        top,
+        max(q[0] + q[2] for q in quads) - left + CROP_MARGIN,
+        max(q[1] + q[3] for q in quads) - top + CROP_MARGIN,
+    )
 
 
 def _answer(row: sqlite3.Row, book: dict) -> dict | None:
@@ -430,6 +554,7 @@ def _answer(row: sqlite3.Row, book: dict) -> dict | None:
         "answer": card["answer"],
         "note": note,
         "motion": card.get("motion"),
+        "artifact": card.get("artifact"),
         "card": f"cards/{Path(row['card']).name}",
         "created_at": row["created_at"],
     }
@@ -445,12 +570,15 @@ def list_answers(book: dict) -> list[dict]:
 
 
 def add_answer(
-    book: dict, notes: list[dict], question: str, answer: str, page: int, motion: dict | None = None
+    book: dict, notes: list[dict], question: str, answer: str, page: int, motion: dict | None = None,
+    artifact: str | None = None,
 ) -> dict:
     """Keep an answer as a card beside the PDF, hanging on the first note it was about.
 
     That note's page is the answer's page; without a note it is the page given. The
-    equation-in-movement plot the answer showed, if any, is kept in the card as its spec."""
+    equation-in-movement plot the answer showed, if any, is kept in the card as its spec.
+    `artifact` names what the app asked for: "explain", "visualize", "connections"
+    or "ask"; None for the reader's own question, or an answer on no note."""
     cards = sidecars.cards_dir(Path(book["path"]))
     cards.mkdir(parents=True, exist_ok=True)
     number = sidecars.next_card_number(cards)
@@ -460,6 +588,7 @@ def add_answer(
     sidecars.write_answer_card(
         card_path, number=number, page=notes[0]["page"] if notes else page, question=question,
         answer=answer, created=created, trigger=trigger, motion=motion,
+        artifact=artifact if notes else None,
     )
     answer_id = uuid.uuid4().hex
     with _db() as con:
@@ -479,6 +608,7 @@ def add_answer(
         "answer": answer.strip(),
         "note": trigger,
         "motion": motion,
+        "artifact": artifact if notes else None,
         "card": f"cards/{card_path.name}",
         "created_at": created,
     }
@@ -508,6 +638,7 @@ def remove_highlight(book_id: str, highlight_id: str) -> bool:
             return False
         con.execute("DELETE FROM highlights WHERE id = ?", (highlight_id,))
         con.execute("UPDATE answers SET note_id = NULL WHERE note_id = ?", (highlight_id,))
+        con.execute("UPDATE connections SET note_id = NULL WHERE note_id = ?", (highlight_id,))
     Path(row["card"]).unlink(missing_ok=True)
     if book := get_book(book_id):
         refresh_cards(book)

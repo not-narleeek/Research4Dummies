@@ -61,12 +61,14 @@ class Mapping:
         self.edits = dict(edits)
         self.end = end
         self.calls = []
-        self.sent = False
+        self.mapped: list[int] = []  # conversations whose lines were written
 
     async def stream(self, messages, tools, system):
         self.calls.append({"message": messages[-1], "tools": [t["name"] for t in tools], "system": system})
-        if self.edits and not self.sent:  # all the lines in one call, then silence
-            self.sent = True
+        # all the lines in one call per conversation, then silence: a job that is
+        # started again talks to the connector afresh
+        if self.edits and id(messages) not in self.mapped:
+            self.mapped.append(id(messages))
             yield {"type": "tool_call", "id": "tu_all", "name": "edit_agents_md", "input": {"edits": self.edits}}
             yield {"type": "message_end", "stop_reason": "tool_use"}
             return

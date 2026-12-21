@@ -5,7 +5,7 @@ import struct
 import pymupdf
 from fastapi.testclient import TestClient
 
-from app import config_store
+from app import config_store, research
 from app.main import app
 
 client = TestClient(app)
@@ -189,11 +189,52 @@ def test_art_covers_fall_back_to_page_1_for_titles_the_fonts_cannot_set(folder, 
     assert client.get(book["cover_url"] + "?style=art").content == page1
 
 
+DEFAULT_PREFERENCES = {
+    "cover_style": "page1",
+    "companion": True,
+    "companion_gap": 120,
+    "page_mode": "single",
+    "explain_style": "",
+    "s2_key_set": False,
+}
+
+
 def test_the_cover_mode_is_remembered():
-    assert client.get("/api/preferences").json() == {"cover_style": "page1", "companion": True}
+    assert client.get("/api/preferences").json() == DEFAULT_PREFERENCES
 
     assert client.put("/api/preferences", json={"cover_style": "art"}).status_code == 204
-    assert client.get("/api/preferences").json() == {"cover_style": "art", "companion": True}
+    assert client.get("/api/preferences").json() == {**DEFAULT_PREFERENCES, "cover_style": "art"}
     assert client.put("/api/preferences", json={"cover_style": "collage"}).status_code == 422
     assert client.put("/api/preferences", json={}).status_code == 204
-    assert client.get("/api/preferences").json() == {"cover_style": "art", "companion": True}
+    assert client.get("/api/preferences").json() == {**DEFAULT_PREFERENCES, "cover_style": "art"}
+
+
+def test_reading_preferences_are_checked_and_trimmed():
+    for bad in ({"companion_gap": 45}, {"page_mode": "spread"}, {"explain_style": "x" * 601}):
+        assert client.put("/api/preferences", json=bad).status_code == 422
+    assert client.put("/api/preferences", json={"companion_gap": 300, "page_mode": "double"}).status_code == 204
+    assert client.put("/api/preferences", json={"explain_style": "  intuition first  "}).status_code == 204
+    changed = client.get("/api/preferences").json()
+    assert (changed["companion_gap"], changed["page_mode"], changed["explain_style"]) == (
+        300,
+        "double",
+        "intuition first",
+    )
+
+
+def test_the_semantic_scholar_key_is_kept_in_the_keychain_and_never_returned(isolated_app_state):
+    config_store.write_config({})  # no preference file of an earlier test
+    assert client.get("/api/preferences").json()["s2_key_set"] is False
+
+    resp = client.put("/api/preferences/semantic-scholar-key", json={"api_key": " s2-key "})
+    assert resp.status_code == 204
+    assert research.api_key() == "s2-key"
+    assert isolated_app_state.store == {"semantic-scholar:api-key": "s2-key"}
+    assert client.get("/api/preferences").json()["s2_key_set"] is True
+    assert "s2-key" not in client.get("/api/preferences").text
+    assert "s2-key" not in config_store.CONFIG_FILE.read_text()
+
+    assert client.delete("/api/preferences/semantic-scholar-key").status_code == 204
+    assert research.api_key() is None
+    assert client.get("/api/preferences").json()["s2_key_set"] is False
+    assert client.put("/api/preferences/semantic-scholar-key", json={"api_key": ""}).status_code == 422

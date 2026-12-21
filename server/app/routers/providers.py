@@ -75,6 +75,8 @@ def _row(kind: str, cfg: dict) -> dict:
         "model": stored.get("model"),
         "base_url": stored.get("base_url"),
     }
+    if kind == "api-key":
+        row["provider"] = stored.get("provider")
     if configured and kind in _auth_failed:
         row["detail"] = _auth_failed[kind]
     return row
@@ -304,25 +306,65 @@ def _forget_oauth_problem() -> None:
     _oauth_error = None
 
 
-@router.post("/disconnect")
-def disconnect() -> dict:
-    """Forget every stored provider: its config entry and its keychain secrets."""
+KINDS = ("api-key", "local", "oauth-claude")
+
+
+def _configured(kind: str, cfg: dict) -> bool:
+    if kind == "oauth-claude":
+        return _oauth_status()["state"] == "connected"
+    return kind in cfg
+
+
+def _connected(kind: str, cfg: dict) -> bool:
+    """Configured, and not known to have been rejected by its provider."""
+    return _configured(kind, cfg) and kind not in _auth_failed
+
+
+def _after_change(cfg: dict) -> None:
+    config_store.write_config(cfg)
+    _forget_connector()
+
+
+@router.post("/{kind}/activate")
+def activate(kind: str) -> dict:
+    """Make a connected provider the one the agent uses; the others stay connected."""
     cfg = config_store.read_config()
+    if kind not in KINDS:
+        raise HTTPException(404, f"Unknown provider type: {kind}")
+    if not _connected(kind, cfg):
+        raise HTTPException(409, f"{kind} is not connected")
+    cfg["active"] = kind
+    _after_change(cfg)
+    return {"ok": True, "active": kind}
+
+
+@router.post("/{kind}/disconnect")
+def disconnect(kind: str) -> dict:
+    """Forget one provider: its config entry and its keychain secret. When it was
+    the one in use, another connected provider takes over if there is one."""
+    cfg = config_store.read_config()
+    if kind not in KINDS:
+        raise HTTPException(404, f"Unknown provider type: {kind}")
+    if not _configured(kind, cfg):
+        raise HTTPException(409, f"{kind} is not connected")
     try:
-        api_provider = (cfg.get("api-key") or {}).get("provider")
-        if api_provider:
-            secrets.delete_secret(f"api-key:{api_provider}")
-        secrets.delete_secret(secrets.OAUTH_TOKENS_KEY)
+        if kind == "api-key":
+            secrets.delete_secret(f"api-key:{cfg[kind]['provider']}")
+        elif kind == "oauth-claude":
+            secrets.delete_secret(secrets.OAUTH_TOKENS_KEY)
     except KeychainUnavailable as exc:
         raise HTTPException(400, str(exc)) from exc
-    for key in ("active", "api-key", "local", "oauth-claude"):
-        cfg.pop(key, None)
-    config_store.write_config(cfg)
-    _auth_failed.clear()
-    _forget_connector()
-    _forget_oauth_problem()
-    _pending.update(state=None, verifier=None, detail=None)
-    return {"ok": True, "active": None}
+    cfg.pop(kind, None)
+    _auth_failed.pop(kind, None)
+    if kind == "oauth-claude":
+        _forget_oauth_problem()
+        _pending.update(state=None, verifier=None, detail=None)
+    if cfg.get("active") == kind:
+        cfg["active"] = next((k for k in KINDS if _connected(k, cfg)), None)
+        if cfg["active"] is None:
+            cfg.pop("active")
+    _after_change(cfg)
+    return {"ok": True, "active": cfg.get("active")}
 
 
 def _active_provider() -> str | None:

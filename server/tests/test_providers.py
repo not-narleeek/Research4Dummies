@@ -252,7 +252,7 @@ def test_local_connect_probe(isolated_app_state, monkeypatch):
     assert client.get("/api/providers").json()["providers"][1]["connected"] is True
 
 
-def test_disconnect_forgets_every_provider_and_its_secrets(isolated_app_state):
+def test_disconnect_forgets_one_provider_and_another_takes_over(isolated_app_state):
     config_store.write_config(
         {
             "active": "api-key",
@@ -263,16 +263,54 @@ def test_disconnect_forgets_every_provider_and_its_secrets(isolated_app_state):
     )
     isolated_app_state.set("api-key:glm", "k")
     isolated_app_state.set_tokens({"access_token": "at"})
-    prov.mark_auth_failed()
 
-    resp = client.post("/api/providers/disconnect")
+    # the one in use is forgotten and another connected provider takes over
+    resp = client.post("/api/providers/api-key/disconnect")
     assert resp.status_code == 200
+    assert resp.json() == {"ok": True, "active": "local"}
+    cfg = config_store.read_config()
+    assert set(cfg) == {"active", "local", "oauth-claude"} and cfg["active"] == "local"
+    assert isolated_app_state.store == {"oauth-claude:tokens": isolated_app_state.store["oauth-claude:tokens"]}
+
+    resp = client.post("/api/providers/local/disconnect")
+    assert resp.json() == {"ok": True, "active": "oauth-claude"}
+    resp = client.post("/api/providers/oauth-claude/disconnect")
     assert resp.json() == {"ok": True, "active": None}
     assert config_store.read_config() == {}
     assert isolated_app_state.store == {}
     listed = client.get("/api/providers").json()
     assert listed["active"] is None
     assert [p["connected"] for p in listed["providers"]] == [False, False, False]
+
+
+def test_activate_switches_the_provider_in_use(isolated_app_state):
+    config_store.write_config(
+        {
+            "active": "api-key",
+            "api-key": {"provider": "glm", "model": "m", "base_url": "u"},
+            "local": {"model": "l", "base_url": "http://localhost:11434/v1"},
+        }
+    )
+    isolated_app_state.set_tokens({"access_token": "at"})
+
+    assert client.post("/api/providers/local/activate").json() == {"ok": True, "active": "local"}
+    assert client.post("/api/providers/oauth-claude/activate").status_code == 200
+    assert config_store.read_config()["active"] == "oauth-claude"
+    # both stay connected, the api-key row names its provider
+    listed = client.get("/api/providers").json()
+    assert [p["connected"] for p in listed["providers"]] == [True, True, True]
+    assert listed["providers"][0]["provider"] == "glm"
+
+
+def test_activate_and_disconnect_refuse_what_is_not_connected(isolated_app_state):
+    config_store.write_config({"active": "api-key", "api-key": {"provider": "glm", "model": "m"}})
+    prov.mark_auth_failed()
+    assert client.post("/api/providers/local/activate").status_code == 409
+    assert client.post("/api/providers/local/disconnect").status_code == 409
+    # credentials the provider rejected cannot be switched to
+    assert client.post("/api/providers/api-key/activate").status_code == 409
+    assert client.post("/api/providers/nope/disconnect").status_code == 404
+    assert config_store.read_config()["active"] == "api-key"
 
 
 def test_disconnect_reports_an_unavailable_keychain(isolated_app_state, monkeypatch):
@@ -284,7 +322,7 @@ def test_disconnect_reports_an_unavailable_keychain(isolated_app_state, monkeypa
         raise KeychainUnavailable("locked")
 
     monkeypatch.setattr(prov.secrets, "delete_secret", locked)
-    resp = client.post("/api/providers/disconnect")
+    resp = client.post("/api/providers/api-key/disconnect")
     assert resp.status_code == 400
     assert "locked" in resp.json()["detail"]
     # nothing was half-forgotten

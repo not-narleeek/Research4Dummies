@@ -9,6 +9,7 @@ import {
   type CoverStyle,
 } from "../lib/api";
 import PathPicker from "./PathPicker";
+import Toast from "../Toast";
 
 type Props = {
   onOpen: (book: Book) => void;
@@ -18,6 +19,11 @@ type Props = {
 };
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** What an action came to; `key` makes a new message restart the toast's clock. */
+type Flash = { text: string; kind: "notice" | "error"; key: number };
+
+const FLASH_MS = { notice: 4000, error: 8000 };
 
 /** "just now", "3 min ago", "2 h ago", "5 days ago", or a date beyond that. */
 function timeAgo(iso: string, now: number = Date.now()): string {
@@ -31,32 +37,30 @@ function timeAgo(iso: string, now: number = Date.now()): string {
   return days === 1 ? "yesterday" : days < 7 ? `${days} days ago` : iso.slice(0, 10);
 }
 
-const notes = (book: Book) => (book.notes_file ? `Notes: ${book.notes_file}` : "No notes file");
+/** The progress bar's share of books that were never opened, as a faint trace. */
+const UNOPENED_SHARE = 0.04;
 
-/**
- * One line under the title, in the demo's shape:
- * `p. 2 of 37 · 5% · Reading now · Last read: just now · Notes: <title>.notes.md`
- * `Not started · Added 13 min ago · No notes file`
- */
-function statusLine(book: Book, readingNow: string | undefined): string {
-  if (book.missing) {
-    const when = book.last_read_at
-      ? `Last read: ${timeAgo(book.last_read_at)}`
-      : `Added ${timeAgo(book.added_at)}`;
-    return `File not found · ${when}`;
-  }
-  if (!book.last_read_at || !book.last_page) {
-    return `Not started · Added ${timeAgo(book.added_at)} · ${notes(book)}`;
-  }
-  const percent = Math.round((book.last_page / book.page_count) * 100);
-  const now = readingNow === book.id ? "Reading now · " : "";
-  return `p. ${book.last_page} of ${book.page_count} · ${percent}% · ${now}Last read: ${timeAgo(book.last_read_at)} · ${notes(book)}`;
+/** 0–1: how far the reader got. Null for a book never opened. */
+function progress(book: Book): number | null {
+  if (!book.last_read_at || !book.last_page) return null;
+  return book.page_count > 0 ? Math.min(1, book.last_page / book.page_count) : 1;
 }
+
+/** Where the reader is, in the demo's words: `p. 2 of 37 · 5%`, `Not started`, `File not found`. */
+function placeLine(book: Book): string {
+  if (book.missing) return "File not found";
+  const share = progress(book);
+  if (share === null) return "Not started";
+  return `p. ${book.last_page} of ${book.page_count} · ${Math.round(share * 100)}%`;
+}
+
+/** File names often carry underscores where the title has spaces. */
+const displayTitle = (title: string) => title.replace(/_/g, " ");
 
 export default function LibraryView({ onOpen, onBackToReading, onPickFile }: Props) {
   const [books, setBooks] = useState<Book[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [flash, setFlash] = useState<Flash | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [importing, setImporting] = useState(false);
   const [picker, setPicker] = useState(false);
   const [coverStyle, setCoverStyleState] = useState<CoverStyle>("page1");
@@ -67,17 +71,21 @@ export default function LibraryView({ onOpen, onBackToReading, onPickFile }: Pro
       .catch(() => {});
   }, []);
 
+  const notify = (text: string, kind: Flash["kind"] = "notice") =>
+    setFlash({ text, kind, key: Date.now() });
+  const fail = (e: unknown) => notify(errorText(e), "error");
+
   const changeCoverStyle = (style: CoverStyle) => {
     setCoverStyleState(style);
-    void setCoverStyle(style).catch((e: unknown) => setError(errorText(e)));
+    void setCoverStyle(style).catch(fail);
   };
 
   const load = useCallback(async () => {
     try {
       setBooks(await fetchBooks());
-      setError(null);
-    } catch (e) {
-      setError(errorText(e));
+      setLoadFailed(false);
+    } catch {
+      setLoadFailed(true);
     }
   }, []);
 
@@ -86,23 +94,24 @@ export default function LibraryView({ onOpen, onBackToReading, onPickFile }: Pro
   }, [load]);
 
   // The list puts the book read last on top: that is the one being read.
-  const readingNow = books?.find((b) => b.last_read_at)?.id;
+  const readingBook = books?.find((b) => b.last_read_at);
+  const readingNow = readingBook?.id;
 
   const back = async () => {
     try {
       await onBackToReading?.();
     } catch (e) {
-      setError(errorText(e));
+      fail(e);
     }
   };
 
   const remove = async (book: Book) => {
     try {
       await removeBook(book.id);
-      setNotice(`Removed "${book.title}" from the library. The file itself is untouched.`);
+      notify(`Removed "${displayTitle(book.title)}" from the library. The file itself is untouched.`);
       await load();
     } catch (e) {
-      setError(errorText(e));
+      fail(e);
     }
   };
 
@@ -120,7 +129,7 @@ export default function LibraryView({ onOpen, onBackToReading, onPickFile }: Pro
         const is = unreadable.length === 1 ? "is" : "are";
         parts.push(`Skipped ${unreadable.length} that ${is} not readable PDFs: ${unreadable.join(", ")}.`);
       }
-      setNotice(parts.join(" "));
+      notify(parts.join(" "));
       await load();
     } finally {
       setImporting(false);
@@ -158,24 +167,19 @@ export default function LibraryView({ onOpen, onBackToReading, onPickFile }: Pro
           <button className="btn" onClick={onPickFile}>
             Open…
           </button>
-          <button className="btn" onClick={() => void back()} disabled={!onBackToReading}>
+          <button
+            className="btn btn-primary"
+            onClick={() => void back()}
+            disabled={!onBackToReading}
+            title={readingBook ? `Resume ${readingBook.title}` : undefined}
+          >
             Back to reading
           </button>
         </span>
       </header>
-      {notice && (
-        <p className="library-message library-notice" role="status">
-          {notice}
-        </p>
-      )}
-      {error && (
-        <p className="library-message library-error" role="alert">
-          {error}
-        </p>
-      )}
       <main className="library-main">
-        {books === null && !error && <p className="library-empty">Loading…</p>}
-        {books === null && error && (
+        {books === null && !loadFailed && <p className="library-empty">Loading…</p>}
+        {books === null && loadFailed && (
           <p className="library-empty">
             The library could not be loaded. The app server has to be running on
             localhost:8110.
@@ -206,6 +210,11 @@ export default function LibraryView({ onOpen, onBackToReading, onPickFile }: Pro
           </ul>
         )}
       </main>
+      {flash && (
+        <Toast key={flash.key} kind={flash.kind} ms={FLASH_MS[flash.kind]} onGone={() => setFlash(null)}>
+          {flash.text}
+        </Toast>
+      )}
       {picker && (
         <PathPicker
           mode="folder"
@@ -233,8 +242,17 @@ function BookCard({
   onRemove: () => void;
 }) {
   const [coverFailed, setCoverFailed] = useState(false);
+  const notes = book.notes_file ?? "No notes file";
   return (
-    <li className={book.missing ? "book-card book-card-missing" : "book-card"}>
+    <li
+      className={
+        book.missing
+          ? "book-card book-card-missing"
+          : readingNow === book.id
+            ? "book-card book-card-reading"
+            : "book-card"
+      }
+    >
       <button
         className="book-open"
         onClick={onOpen}
@@ -244,7 +262,7 @@ function BookCard({
         <span className="book-cover">
           {coverFailed ? (
             <span className="book-cover-fallback" aria-hidden="true">
-              {book.title}
+              {displayTitle(book.title)}
             </span>
           ) : (
             <img
@@ -254,16 +272,38 @@ function BookCard({
               onError={() => setCoverFailed(true)}
             />
           )}
+          {readingNow === book.id && <span className="book-flag">Reading now</span>}
+          <span
+            className="book-progress"
+            aria-hidden="true"
+            style={{
+              width: `${Math.round((progress(book) ?? UNOPENED_SHARE) * 100)}%`,
+            }}
+          />
         </span>
-        <span className="book-title">{book.title}</span>
-        {book.author && <span className="book-author">{book.author}</span>}
-        <span className="book-status">{statusLine(book, readingNow)}</span>
+        <span className="book-title" title={displayTitle(book.title)}>
+          {displayTitle(book.title)}
+        </span>
+        {book.author && (
+          <span className="book-author" title={book.author}>
+            {book.author}
+          </span>
+        )}
+        <span className="book-status">
+          <span className="book-line">{placeLine(book)}</span>
+          <span className="book-line">
+            {book.last_read_at ? `Last read: ${timeAgo(book.last_read_at)}` : `Added ${timeAgo(book.added_at)}`}
+          </span>
+          <span className="book-line book-line-dim" title={notes}>
+            {notes}
+          </span>
+        </span>
       </button>
       <button
         className="book-remove"
         onClick={onRemove}
         title="Remove from library"
-        aria-label={`Remove ${book.title} from the library`}
+        aria-label={`Remove ${displayTitle(book.title)} from the library`}
       >
         ✕
       </button>

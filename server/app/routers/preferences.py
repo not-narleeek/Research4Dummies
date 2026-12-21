@@ -1,24 +1,37 @@
 """Reader preferences that are not about one book: how the library shows covers,
-whether the companion offers its help."""
+how the viewer opens a document, how often the companion offers, how the agent
+explains, and the Semantic Scholar key that lifts its rate limit."""
 
 from typing import Literal
 
-from fastapi import APIRouter
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 
-from .. import config_store
+from .. import config_store, research, secrets
+from ..secrets import KeychainUnavailable
 
 router = APIRouter(prefix="/api/preferences")
+
 
 
 class PreferencesIn(BaseModel):
     cover_style: Literal["page1", "art"] | None = None
     companion: bool | None = None  # the companion's offers while reading
+    companion_gap: Literal[30, 60, 120, 300] | None = None  # seconds between two offers
+    page_mode: Literal["single", "double"] | None = None  # how a document opens
+    explain_style: str | None = Field(default=None, max_length=600)  # how the reader wants to be explained to
 
 
 def stored() -> dict:
     cfg = config_store.read_config()
-    return {"cover_style": cfg.get("cover_style", "page1"), "companion": cfg.get("companion", True)}
+    return {
+        "cover_style": cfg.get("cover_style", "page1"),
+        "companion": cfg.get("companion", True),
+        "companion_gap": cfg.get("companion_gap", 120),
+        "page_mode": cfg.get("page_mode", "single"),
+        "explain_style": cfg.get("explain_style", ""),
+        "s2_key_set": research.api_key() is not None,
+    }
 
 
 @router.get("")
@@ -30,4 +43,26 @@ def preferences() -> dict:
 def set_preferences(body: PreferencesIn) -> None:
     """Change what the body names; the rest of the preferences stay as they are."""
     changes = body.model_dump(exclude_none=True)
+    if "explain_style" in changes:
+        changes["explain_style"] = changes["explain_style"].strip()
     config_store.write_config({**config_store.read_config(), **changes})
+
+
+class S2KeyIn(BaseModel):
+    api_key: str = Field(min_length=1)
+
+
+@router.put("/semantic-scholar-key", status_code=204)
+def set_s2_key(body: S2KeyIn) -> None:
+    try:
+        secrets.set_secret(research.S2_KEY, body.api_key.strip())
+    except KeychainUnavailable as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete("/semantic-scholar-key", status_code=204)
+def clear_s2_key() -> None:
+    try:
+        secrets.delete_secret(research.S2_KEY)
+    except KeychainUnavailable as exc:
+        raise HTTPException(400, str(exc)) from exc

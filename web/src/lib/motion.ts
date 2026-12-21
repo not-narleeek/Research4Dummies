@@ -21,8 +21,23 @@ export type MotionSpec = {
   constants?: Record<string, number>;
 };
 
+/** A phase portrait: a system x' = `dx`, y' = `dy` in the box `x` × `y`, as the agent
+ * wrote it. Data only: the expressions are read by a math parser, nothing in them runs.
+ * Shaped on the server (motion.py); shown by the frame in src/motion-frame/. */
+export type PhaseSpec = {
+  kind: "phase";
+  title?: string;
+  latex?: string; // both rate equations, for display
+  x: MotionSymbol; // the start point's x, between its min and max
+  y: MotionSymbol;
+  dx: string; // dx/dt, in x, y, the parameters and the constants
+  dy: string;
+  parameters?: MotionSymbol[];
+  constants?: Record<string, number>;
+};
+
 // what the app and the frame say to each other (postMessage)
-export type ToFrame = { source: "r4d-motion"; spec: MotionSpec };
+export type ToFrame = { source: "r4d-motion"; spec: MotionSpec | PhaseSpec };
 export type FromFrame =
   | { source: "r4d-motion"; type: "ready" } // the frame listens
   | { source: "r4d-motion"; type: "height"; px: number };
