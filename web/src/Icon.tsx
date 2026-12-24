@@ -32,6 +32,19 @@ const ICONS = {
       <rect x="3" y="9" width="4" height="4" />
     </>
   ),
+  sidebar: (
+    <>
+      <rect x="2.5" y="3" width="11" height="10" />
+      <path d="M6.5 3v10" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="3.5" cy="8" r="0.75" />
+      <circle cx="8" cy="8" r="0.75" />
+      <circle cx="12.5" cy="8" r="0.75" />
+    </>
+  ),
 } as const;
 
 export type IconName = keyof typeof ICONS;

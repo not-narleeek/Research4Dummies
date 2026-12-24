@@ -1,9 +1,10 @@
-"""Library endpoints: the registered PDFs, their covers, reading progress, highlights
-and the exported notes file."""
+"""Library endpoints: the registered PDFs, their covers, reading progress, highlights,
+the exported notes file and the PDF annotated with them."""
 
 import asyncio
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -29,6 +30,49 @@ class ProgressIn(BaseModel):
 
 class ThoughtIn(BaseModel):
     thought: str = Field(max_length=4000)
+
+
+class BookPatchIn(BaseModel):
+    """What the reader may correct about a paper: only what the body names changes."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=400)
+    author: str | None = Field(default=None, max_length=600)
+    year: int | None = Field(default=None, ge=1000, le=2100)
+    pinned: bool | None = None  # kept at the top of the library
+
+    @field_validator("title")
+    @classmethod
+    def title_is_a_name(cls, value: str | None) -> str | None:
+        if value is not None and not (value := " ".join(value.split())):
+            raise ValueError("the paper needs a title")
+        return value
+
+    @field_validator("author")
+    @classmethod
+    def author_is_one_line(cls, value: str | None) -> str | None:
+        return " ".join(value.split()) if value is not None else None
+
+
+class ProjectsIn(BaseModel):
+    project_ids: list[str]  # the projects a paper is in, several at once or none
+
+
+class TagsIn(BaseModel):
+    tags: list[str]
+
+    @field_validator("tags")
+    @classmethod
+    def tags_are_short_words(cls, value: list[str]) -> list[str]:
+        cleaned = [" ".join(tag.split()) for tag in value]
+        if any(len(tag) > library.MAX_TAG_LENGTH for tag in cleaned):
+            raise ValueError(f"a tag is at most {library.MAX_TAG_LENGTH} characters")
+        return cleaned
+
+
+class ClipboardIn(BaseModel):
+    text: str = Field(max_length=20000)  # one entry to a line
+    download_dir: str | None = None  # where links are downloaded into
+
 
 
 class HighlightIn(BaseModel):
@@ -115,6 +159,22 @@ def add_book(body: PathIn, response: Response) -> dict:
     return book
 
 
+@router.get("/search")
+def search_notes(q: str = "") -> dict:
+    """The papers whose saved notes hold every word of `q`, whatever their case."""
+    return {"ids": library.search_notes(q)}
+
+
+@router.post("/clipboard")
+def import_clipboard(body: ClipboardIn) -> dict:
+    """Register what the clipboard holds, one entry to a line: a PDF's path, a folder
+    of them, an arXiv id or link, or a link to a PDF."""
+    folder = Path(body.download_dir).expanduser() if body.download_dir else None
+    if folder is not None and not folder.is_dir():
+        raise HTTPException(400, f"Not a folder: {body.download_dir}")
+    return library.import_clipboard(body.text, folder)
+
+
 @router.get("/{book_id}")
 def get_book(book_id: str) -> dict:
     return _require(book_id)
@@ -158,6 +218,82 @@ def set_progress(book_id: str, body: ProgressIn) -> None:
 def remove_book(book_id: str) -> None:
     if not library.remove_book(book_id):
         raise HTTPException(404, f"Unknown book: {book_id}")
+
+
+@router.patch("/{book_id}")
+def update_book(book_id: str, body: BookPatchIn) -> dict:
+    """Change what the library says of a paper: its title, authors, year, or whether
+    it is pinned. Only what the body names changes."""
+    changes = body.model_dump(exclude_unset=True)
+    if "year" in changes:
+        changes["year"] = changes["year"] or 0  # none: looked for, and not known
+    book = library.update_book(book_id, **changes)
+    if book is None:
+        raise HTTPException(404, f"Unknown book: {book_id}")
+    return book
+
+
+@router.put("/{book_id}/projects")
+def set_projects(book_id: str, body: ProjectsIn) -> dict:
+    """Make these the projects a paper is in: several at once, or none (the Inbox)."""
+    try:
+        book = library.set_book_projects(book_id, body.project_ids)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if book is None:
+        raise HTTPException(404, f"Unknown book: {book_id}")
+    return book
+
+
+@router.put("/{book_id}/tags")
+def set_tags(book_id: str, body: TagsIn) -> dict:
+    """Make these the paper's tags."""
+    book = library.set_book_tags(book_id, body.tags)
+    if book is None:
+        raise HTTPException(404, f"Unknown book: {book_id}")
+    return book
+
+
+@router.post("/{book_id}/relink")
+def relink_book(book_id: str, body: PathIn) -> dict:
+    """Point a paper at its file where it now is. Where the reader got to and the
+    notes stay."""
+    _require(book_id)
+    path = Path(body.path).expanduser().resolve()
+    if not path.is_file():
+        raise HTTPException(404, f"No file at that path: {body.path}")
+    info = pdfs.inspect(path)
+    if info is None:
+        raise HTTPException(422, f"Not a readable PDF: {body.path}")
+    if (other := library.book_by_path(path)) is not None and other["id"] != book_id:
+        raise HTTPException(409, f"Already in the library as {other['title']!r}")
+    book = library.relink_book(book_id, path, info)
+    if book is None:
+        raise HTTPException(404, f"Unknown book: {book_id}")
+    return book
+
+
+@router.post("/{book_id}/reveal")
+def reveal_book(book_id: str) -> dict:
+    """Open the desktop's file manager on the paper's file."""
+    return _launch(library.show_in_folder, Path(_require(book_id)["path"]))
+
+
+@router.post("/{book_id}/notes.md/open")
+def open_notes(book_id: str) -> dict:
+    """Open the paper's exported notes file in whatever the desktop opens markdown with."""
+    path = library.notes_path(_require(book_id))
+    if not path.is_file():
+        raise HTTPException(404, "The notes have not been exported yet")
+    return _launch(library.open_externally, path)
+
+
+def _launch(what, path: Path) -> dict:
+    try:
+        what(path)
+    except RuntimeError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"ok": True}
 
 
 @router.get("/{book_id}/highlights")
@@ -336,3 +472,31 @@ def download_notes(book_id: str) -> FileResponse:
     if not path.is_file():
         raise HTTPException(404, "This book's notes have not been exported.")
     return FileResponse(path, media_type="text/markdown", filename=path.name)
+
+
+def _attachment(name: str) -> str:
+    """The header that makes a response a download of `name`, as a file response names it."""
+    quoted = quote(name)
+    if quoted != name:
+        return f"attachment; filename*=utf-8''{quoted}"
+    return f'attachment; filename="{name}"'
+
+
+@router.get("/{book_id}/annotated.pdf")
+def download_annotated(book_id: str) -> Response:
+    """The book's PDF with every note marked on its page, as a download; the reader's
+    own file is left as it is."""
+    book = _require(book_id)
+    if book["missing"]:
+        raise HTTPException(410, "The file has moved or been deleted.")
+    try:
+        pdf = library.annotated_pdf(book)
+    except (RuntimeError, OSError, ValueError) as exc:
+        raise HTTPException(500, f"The PDF could not be read to carry its notes: {exc}") from exc
+    if pdf is None:
+        raise HTTPException(422, "This book has no notes to export yet.")
+    return Response(
+        pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": _attachment(library.notes_path(book).with_suffix(".pdf").name)},
+    )

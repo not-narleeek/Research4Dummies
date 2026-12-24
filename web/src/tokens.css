@@ -71,6 +71,8 @@
   --accent-rgb: 232 181 67;
   --marker-rgb: 250 204 21; /* oklch(0.897 0.182 97), the stroke on the paper */
   --marker-deep-rgb: 214 151 16; /* the flash of a note just kept */
+  --worked-rgb: 0 120 197; /* oklch(0.55 0.16 242), the pen's line: over a note the agent added to */
+  --worked-deep-rgb: 0 103 169; /* its flash */
   --pen: oklch(0.76 0.075 240); /* #85b8dc */
   --pen-rgb: 133 184 220;
   --pen-line-rgb: 0 120 197; /* oklch(0.55 0.16 242): the outline on white paper, 4.7:1 */
@@ -86,4 +88,28 @@
   --t-base: 160ms;
   --t-slow: 240ms;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* The library's catalog. The reader is a desk of warm graphite; around the covers the
+   ground is a shade cooler and deeper, so a white page is the one bright thing in it.
+   Scoped to the library: the same tokens, these values, nowhere else. */
+.library {
+  --bg-0: #0d0e10; /* the canvas, the bar */
+  --bg-1: #15171a; /* a cover's mat, a menu, a dialog */
+  --bg-2: #1b1e22; /* a field, a raised row */
+  --bg-3: #24282d; /* under the pointer */
+  --bg-page: #0d0e10;
+  --line: rgb(255 255 255 / 0.08); /* the hairline */
+  --line-strong: rgb(255 255 255 / 0.34); /* a control's edge (3.0:1) */
+  --ink: #e8eaed;
+  --ink-bright: #fff;
+  --ink-2: #b6bcc4;
+  --ink-3: #8b929e;
+  --ink-disabled: #5b616a;
+  --scrim: rgb(13 14 16 / 0.82);
+  --accent: #e8b04a; /* reading, the kept thing */
+  --accent-rgb: 232 176 74;
+  --err: #d97757; /* missing, removed */
+  --err-rgb: 217 119 87;
+  --shadow-sheet: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 22px rgb(0 0 0 / 0.5);
 }

@@ -9,12 +9,17 @@ images are a derived cache under DATA_DIR/covers.
 """
 
 import json
+import re
 import sqlite3
+import subprocess
+import sys
+import urllib.request
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from . import agents_md, config_store, pdfs, sidecars
 
@@ -28,7 +33,9 @@ CREATE TABLE IF NOT EXISTS books (
     added_at     TEXT NOT NULL,
     last_read_at TEXT,
     last_page    INTEGER,
-    sessions     INTEGER NOT NULL DEFAULT 0
+    sessions     INTEGER NOT NULL DEFAULT 0,
+    pinned       INTEGER NOT NULL DEFAULT 0,
+    year         INTEGER  -- 0 once looked for and not found, so it is not looked for again
 );
 CREATE TABLE IF NOT EXISTS answers (
     id          TEXT PRIMARY KEY,
@@ -55,17 +62,53 @@ CREATE TABLE IF NOT EXISTS highlights (
     created_at  TEXT NOT NULL,
     figure      INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS projects (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    color       TEXT NOT NULL,
+    position    INTEGER NOT NULL,
+    created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS book_projects (
+    book_id     TEXT NOT NULL,
+    project_id  TEXT NOT NULL,
+    PRIMARY KEY (book_id, project_id)
+);
+CREATE TABLE IF NOT EXISTS tags (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+CREATE TABLE IF NOT EXISTS book_tags (
+    book_id     TEXT NOT NULL,
+    tag_id      INTEGER NOT NULL,
+    PRIMARY KEY (book_id, tag_id)
+);
 """
 
-# libraries made before notes could capture figures: their notes are all of text
+# columns added after a library was first made: which table each goes to, and how
 MIGRATIONS = {
-    "figure": "ALTER TABLE highlights ADD COLUMN figure INTEGER NOT NULL DEFAULT 0",
-    "sessions": "ALTER TABLE books ADD COLUMN sessions INTEGER NOT NULL DEFAULT 0",
+    "figure": ("highlights", "ALTER TABLE highlights ADD COLUMN figure INTEGER NOT NULL DEFAULT 0"),
+    "sessions": ("books", "ALTER TABLE books ADD COLUMN sessions INTEGER NOT NULL DEFAULT 0"),
+    "pinned": ("books", "ALTER TABLE books ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
+    "year": ("books", "ALTER TABLE books ADD COLUMN year INTEGER"),
 }
 SESSION_GAP_MINUTES = 30  # a reading resumed later than this is another session
 
 FIGURE_QUOTE = "[Figure]"  # the quote of a figure that holds no text
 EQUATION_QUOTE = "[Equation]"  # the quote of an equation whose text layer is empty
+NOTE_COLOR = "#facc15"  # the stroke over a kept passage on the page: the marker's yellow
+WORKED_COLOR = "#0078c7"  # the same over a note the agent has added to: the pen's blue
+
+
+def note_colours() -> dict[str, str]:
+    """The reader's two strokes over a kept passage on the page: over a note, and over
+    one the agent has added to; the design's own until the reader changes them."""
+    cfg = config_store.read_config()
+    return {
+        "note_color": cfg.get("note_color", NOTE_COLOR),
+        "worked_color": cfg.get("worked_color", WORKED_COLOR),
+    }
+
 
 # most recently read first; never-read books alphabetically underneath those
 LIST_ORDER = "last_read_at IS NULL, last_read_at DESC, title COLLATE NOCASE"
@@ -86,8 +129,7 @@ def _db() -> Iterator[sqlite3.Connection]:
         table: {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
         for table in ("highlights", "books")
     }
-    for column, statement in MIGRATIONS.items():
-        table = "books" if column == "sessions" else "highlights"
+    for column, (table, statement) in MIGRATIONS.items():
         if column not in tables[table]:
             con.execute(statement)
             if column == "sessions":  # a book already read has had its first session
@@ -171,6 +213,52 @@ def export_notes(book: dict) -> dict | None:
     return {"path": str(path), "file": path.name, "notes": len(notes), "answers": len(answers)}
 
 
+def _mark_words(note: dict, answers: list[dict], linked: list[dict]) -> str:
+    """What a note says on the exported PDF, where its highlight is opened: the passage
+    as the notes file prints it (an equation's LaTeX, else its words), the reader's
+    comment, then the agent's answers and the connections kept on it."""
+    parts = [note["latex"] or note["quote"]]
+    if note["thought"]:
+        parts.append(note["thought"])
+    parts += [f"{answer['question']}\n\n{answer['answer']}" for answer in answers]
+    parts += [
+        f"{sidecars.KINDS[item['category']]}{' · DIFFERS' if item['differs'] else ''}:"
+        f" {item['title']}{f' ({item['year']})' if item['year'] else ''} — {item['why']} {item['url']}"
+        for item in linked
+    ]
+    return "\n\n".join(parts)
+
+
+def annotated_pdf(book: dict) -> bytes | None:
+    """The book's PDF with every note marked on its page, as a copy to take out of the
+    app: a highlight over the passage, in the note's colour (`WORKED_COLOR` where the
+    agent added to the note, `NOTE_COLOR` otherwise), carrying the passage, the reader's
+    comment and what the agent made of it. None when the book has no notes. The reader's
+    own file is not written."""
+    notes = sorted(list_highlights(book), key=lambda note: (note["page"], note["number"]))
+    if not notes:
+        return None
+    answers = list_answers(book)
+    linked = _connections(book)
+    # the notes the agent added to: one an answer or a connection hangs on
+    worked = {card["note"] for card in (*answers, *linked) if card["note"] is not None}
+    colours = note_colours()
+    marks = [
+        {
+            "page": note["page"],
+            "quads": note["quads"],
+            "color": colours["worked_color"] if note["number"] in worked else colours["note_color"],
+            "words": _mark_words(
+                note,
+                [answer for answer in answers if answer["note"] == note["number"]],
+                [item for item in linked if item["note"] == note["number"]],
+            ),
+        }
+        for note in notes
+    ]
+    return pdfs.annotated(Path(book["path"]), marks)
+
+
 def _connections(book: dict) -> list[dict]:
     from . import connections
 
@@ -184,6 +272,8 @@ def _book(row: sqlite3.Row) -> dict:
         "title": row["title"],
         "author": row["author"],
         "page_count": row["page_count"],
+        "year": row["year"] or None,
+        "pinned": bool(row["pinned"]),
         "added_at": row["added_at"],
         "last_read_at": row["last_read_at"],
         "last_page": row["last_page"],
@@ -196,32 +286,80 @@ def _book(row: sqlite3.Row) -> dict:
     }
 
 
+def _catalog(con: sqlite3.Connection, book_ids: Iterable[str]) -> dict[str, dict]:
+    """What the catalog holds of these papers: the projects each is in (in the rail's
+    order), its tags, and how many notes it has; three queries whatever the library's size."""
+    ids = list(book_ids)
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    projects = {row["id"]: _project(row) for row in con.execute("SELECT * FROM projects ORDER BY position")}
+    found = {book_id: {"projects": [], "tags": [], "note_count": 0} for book_id in ids}
+    linked: dict[str, set[str]] = {book_id: set() for book_id in ids}
+    for link in con.execute(f"SELECT book_id, project_id FROM book_projects WHERE book_id IN ({marks})", ids):
+        linked[link["book_id"]].add(link["project_id"])
+    for project in projects.values():  # the rail's order, not the table's
+        for book_id, member_of in linked.items():
+            if project["id"] in member_of:
+                found[book_id]["projects"].append(project)
+    for tag in con.execute(
+        f"SELECT bt.book_id, t.name FROM book_tags bt JOIN tags t ON t.id = bt.tag_id"
+        f" WHERE bt.book_id IN ({marks}) ORDER BY t.name",
+        ids,
+    ):
+        found[tag["book_id"]]["tags"].append(tag["name"])
+    for count in con.execute(
+        f"SELECT book_id, COUNT(*) AS notes FROM highlights WHERE book_id IN ({marks})"
+        " GROUP BY book_id",
+        ids,
+    ):
+        found[count["book_id"]]["note_count"] = count["notes"]
+    return found
+
+
+def _enriched(con: sqlite3.Connection, row: sqlite3.Row) -> dict:
+    return _with_notes_file({**_book(row), **_catalog(con, [row["id"]])[row["id"]]})
+
+
+def _fill_years(con: sqlite3.Connection) -> None:
+    """Give the papers of a library made before years were kept the year of their file,
+    once: a file that says none is marked as looked at, and is not opened again."""
+    for row in con.execute("SELECT id, path FROM books WHERE year IS NULL").fetchall():
+        con.execute(
+            "UPDATE books SET year = ? WHERE id = ?",
+            (pdfs.year_of(Path(row["path"])) or 0, row["id"]),
+        )
+
+
 def list_books() -> list[dict]:
     with _db() as con:
+        _fill_years(con)
         rows = con.execute(f"SELECT * FROM books ORDER BY {LIST_ORDER}").fetchall()
-    return [_with_notes_file(_book(row)) for row in rows]
+        catalog = _catalog(con, [row["id"] for row in rows])
+    return [_with_notes_file({**_book(row), **catalog[row["id"]]}) for row in rows]
 
 
 def get_book(book_id: str) -> dict | None:
     with _db() as con:
         row = con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
-    return _with_notes_file(_book(row)) if row else None
+        return _enriched(con, row) if row else None
 
 
 def book_by_path(path: Path) -> dict | None:
     with _db() as con:
         row = con.execute("SELECT * FROM books WHERE path = ?", (str(path),)).fetchone()
-    return _with_notes_file(_book(row)) if row else None
+        return _enriched(con, row) if row else None
 
 
 def current_book() -> dict | None:
-    """The book the reader was in most recently: the one to resume on open."""
+    """The book the reader was in most recently, among those still on disk: the one to
+    resume on open. A file that has moved or gone is no resume target."""
     with _db() as con:
-        row = con.execute(
-            "SELECT * FROM books WHERE last_read_at IS NOT NULL"
-            " ORDER BY last_read_at DESC LIMIT 1"
-        ).fetchone()
-    return _with_notes_file(_book(row)) if row else None
+        rows = con.execute(
+            "SELECT * FROM books WHERE last_read_at IS NOT NULL ORDER BY last_read_at DESC"
+        ).fetchall()
+        row = next((row for row in rows if Path(row["path"]).is_file()), None)
+        return _enriched(con, row) if row else None
 
 
 def add_book(path: Path) -> dict | None:
@@ -233,10 +371,10 @@ def add_book(path: Path) -> dict | None:
     book_id = uuid.uuid4().hex
     with _db() as con:
         con.execute(
-            "INSERT INTO books (id, path, title, author, page_count, added_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO books (id, path, title, author, page_count, year, added_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (book_id, str(path), info["title"] or path.stem, info["author"],
-             info["page_count"], _now()),
+             info["page_count"], info["year"] or 0, _now()),
         )
     cover = cover_path(book_id)
     cover.parent.mkdir(parents=True, exist_ok=True)
@@ -294,10 +432,418 @@ def remove_book(book_id: str) -> bool:
     """
     with _db() as con:
         con.execute("DELETE FROM answers WHERE book_id = ?", (book_id,))
+        con.execute("DELETE FROM book_projects WHERE book_id = ?", (book_id,))
+        con.execute("DELETE FROM book_tags WHERE book_id = ?", (book_id,))
+        _prune_tags(con)
         cur = con.execute("DELETE FROM books WHERE id = ?", (book_id,))
     cover_path(book_id).unlink(missing_ok=True)
     cover_path(book_id, "art").unlink(missing_ok=True)
     return cur.rowcount > 0
+
+
+# ---- The catalog: projects, tags, pins; a file that moved; what a project exports ----
+
+PROJECT_COLORS = (  # the dots a project's name stands under: muted, never a rainbow
+    "#e8b04a",
+    "#d97757",
+    "#8fbf8f",
+    "#7fa6c9",
+    "#b48ead",
+    "#cdb98a",
+    "#6fb3b0",
+    "#9aa3ad",
+)
+MAX_TAG_LENGTH = 40
+MAX_DOWNLOAD = 64 * 1024 * 1024  # bytes: a paper is a few; this is not a video downloader
+ARXIV_LINK = re.compile(
+    r"^(?:https?://)?(?:www\.)?arxiv\.org/(?:abs|pdf|html)/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?/?$",
+    re.IGNORECASE,
+)
+ARXIV_ID = re.compile(r"^(\d{4}\.\d{4,5})(?:v\d+)?$", re.IGNORECASE)
+_BIB_SPECIAL = str.maketrans(
+    {"&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_", "{": r"\{", "}": r"\}"}
+)
+
+_BIB_FILLERS = {"the", "a", "an", "and", "of", "on", "in", "to", "for", "with", "via", "by", "at", "from"}
+
+
+class NotImported(Exception):
+    """Why one entry of the clipboard could not be added, in a sentence."""
+
+
+def _project(row: sqlite3.Row) -> dict:
+    return {"id": row["id"], "name": row["name"], "color": row["color"]}
+
+
+def list_projects() -> list[dict]:
+    """The projects in the order the rail shows them, each with how many papers it holds
+    and how many notes over them."""
+    with _db() as con:
+        rows = con.execute("SELECT * FROM projects ORDER BY position").fetchall()
+        papers = dict(con.execute("SELECT project_id, COUNT(*) FROM book_projects GROUP BY project_id"))
+        notes = dict(
+            con.execute(
+                "SELECT bp.project_id, COUNT(*) FROM book_projects bp"
+                " JOIN highlights h ON h.book_id = bp.book_id GROUP BY bp.project_id"
+            )
+        )
+    return [
+        {
+            **_project(row),
+            "position": row["position"],
+            "paper_count": papers.get(row["id"], 0),
+            "note_count": notes.get(row["id"], 0),
+        }
+        for row in rows
+    ]
+
+
+def get_project(project_id: str) -> dict | None:
+    with _db() as con:
+        row = con.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    return {**_project(row), "position": row["position"]} if row else None
+
+
+def create_project(name: str, color: str) -> dict:
+    """A new project at the end of the rail (`name` and `color` are checked by the caller)."""
+    project = {"id": uuid.uuid4().hex, "name": name, "color": color}
+    with _db() as con:
+        position = con.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM projects").fetchone()[0]
+        con.execute(
+            "INSERT INTO projects (id, name, color, position, created_at) VALUES (?, ?, ?, ?, ?)",
+            (project["id"], name, color, position, _now()),
+        )
+    return {**project, "position": position, "paper_count": 0, "note_count": 0}
+
+
+def update_project(project_id: str, name: str | None, color: str | None) -> dict | None:
+    """Give a project another name or colour; only what is named. None when it is unknown."""
+    with _db() as con:
+        if not con.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone():
+            return None
+        con.execute(
+            "UPDATE projects SET name = COALESCE(?, name), color = COALESCE(?, color)"
+            " WHERE id = ?",
+            (name, color, project_id),
+        )
+        row = con.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    return {**_project(row), "position": row["position"]}
+
+
+def delete_project(project_id: str) -> bool:
+    """Forget a project; its papers stay in the library, under whatever else files them."""
+    with _db() as con:
+        con.execute("DELETE FROM book_projects WHERE project_id = ?", (project_id,))
+        cur = con.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+    return cur.rowcount > 0
+
+
+def set_book_projects(book_id: str, project_ids: list[str]) -> dict | None:
+    """Make these the projects a paper is in (several at once, or none: the Inbox); None
+    when the paper is unknown, ValueError when a project is."""
+    wanted = list(dict.fromkeys(project_ids))
+    with _db() as con:
+        if not con.execute("SELECT 1 FROM books WHERE id = ?", (book_id,)).fetchone():
+            return None
+        known = {row[0] for row in con.execute("SELECT id FROM projects")}
+        if unknown := [project for project in wanted if project not in known]:
+            raise ValueError(f"Unknown project: {unknown[0]}")
+        con.execute("DELETE FROM book_projects WHERE book_id = ?", (book_id,))
+        con.executemany(
+            "INSERT INTO book_projects (book_id, project_id) VALUES (?, ?)",
+            [(book_id, project) for project in wanted],
+        )
+        return _enriched(con, con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone())
+
+
+def _prune_tags(con: sqlite3.Connection) -> None:
+    con.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM book_tags)")
+
+
+def set_book_tags(book_id: str, names: list[str]) -> dict | None:
+    """Make these the paper's tags, each written once however it was cased; a tag no
+    paper carries is forgotten. None when the paper is unknown."""
+    tags: list[str] = []
+    for name in names:
+        name = " ".join(name.split())
+        if name and name.casefold() not in {tag.casefold() for tag in tags}:
+            tags.append(name)
+    with _db() as con:
+        if not con.execute("SELECT 1 FROM books WHERE id = ?", (book_id,)).fetchone():
+            return None
+        con.execute("DELETE FROM book_tags WHERE book_id = ?", (book_id,))
+        for tag in tags:
+            con.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", (tag,))
+            con.execute(
+                "INSERT INTO book_tags (book_id, tag_id) SELECT ?, id FROM tags WHERE name = ?",
+                (book_id, tag),
+            )
+        _prune_tags(con)
+        return _enriched(con, con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone())
+
+
+def update_book(
+    book_id: str,
+    *,
+    title: str | None = None,
+    author: str | None = None,
+    year: int | None = None,
+    pinned: bool | None = None,
+) -> dict | None:
+    """Change what the library says of a paper; only what is named. None when it is unknown.
+
+    A paper named for its exported notes file keeps them under its new name: the file
+    is renamed beside the PDF.
+    """
+    with _db() as con:
+        row = con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
+        if not row:
+            return None
+        con.execute(
+            "UPDATE books SET title = COALESCE(?, title), author = COALESCE(?, author),"
+            " year = COALESCE(?, year), pinned = COALESCE(?, pinned) WHERE id = ?",
+            (title, author, year, pinned, book_id),
+        )
+        book = _enriched(con, con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone())
+        if title is not None and title != row["title"]:
+            before = notes_path(_book(row))
+            after = notes_path(book)
+            if before.is_file() and not after.exists():
+                before.rename(after)
+                book["notes_file"] = after.name
+        return book
+
+
+def relink_book(book_id: str, path: Path, info: dict) -> dict | None:
+    """Point a paper at its file where it now is (`info`: what `pdfs.inspect` says of
+    it); None when the paper is unknown. Where the reader got to stays, brought back
+    within the file's pages, and so do the notes. The covers are drawn again."""
+    with _db() as con:
+        row = con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
+        if not row:
+            return None
+        by_file = row["title"] == Path(row["path"]).stem
+        con.execute(
+            "UPDATE books SET path = ?, page_count = ?, last_page = ?, title = ?, author = ?,"
+            " year = ? WHERE id = ?",
+            (
+                str(path),
+                info["page_count"],
+                min(row["last_page"] or 1, info["page_count"]),
+                Path(path).stem if by_file else row["title"],
+                row["author"] or info["author"],
+                row["year"] or info["year"] or 0,
+                book_id,
+            ),
+        )
+        book = _enriched(con, con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone())
+    for style in ("page1", "art"):
+        cover_path(book_id, style).unlink(missing_ok=True)
+    pdfs.write_cover(path, cover_path(book_id))
+    return book
+
+
+def search_notes(query: str) -> list[str]:
+    """The papers whose saved notes (their cards beside the PDF) hold every word of
+    `query`, whatever their case."""
+    words = query.casefold().split()
+    if not words:
+        return []
+    with _db() as con:
+        cards = con.execute(
+            "SELECT book_id, card FROM highlights"
+            " UNION SELECT book_id, card FROM answers"
+            " UNION SELECT book_id, card FROM connections"
+        ).fetchall()
+    hits: set[str] = set()
+    for row in cards:
+        try:
+            text = Path(row["card"]).read_text(encoding="utf-8").casefold()
+        except OSError:
+            continue
+        if all(word in text for word in words):
+            hits.add(row["book_id"])
+    return sorted(hits)
+
+
+def _launch(*command: str) -> None:
+    """Start a desktop program and let it go; RuntimeError when there is none to start."""
+    try:
+        subprocess.Popen(
+            command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
+        )
+    except OSError as exc:
+        raise RuntimeError(f"The desktop could not open it ({exc.strerror or exc})") from exc
+
+
+def show_in_folder(path: Path) -> None:
+    """Open the desktop's file manager on `path`."""
+    if sys.platform == "darwin":
+        _launch("open", "-R", str(path))
+    elif sys.platform == "win32":
+        _launch("explorer", f"/select,{path}")
+    else:
+        _launch("xdg-open", str(path.parent))
+
+
+def open_externally(path: Path) -> None:
+    """Open `path` in whatever the desktop opens its kind of file with."""
+    if sys.platform == "win32":
+        _launch("cmd", "/c", "start", "", str(path))
+    elif sys.platform == "darwin":
+        _launch("open", str(path))
+    else:
+        _launch("xdg-open", str(path))
+
+
+def _tex(text: str) -> str:
+    """A field as BibTeX wants it: its ten special characters escaped."""
+    return (
+        text.replace("\\", "\\textbackslash{}")
+        .replace("~", "\\textasciitilde{}")
+        .replace("^", "\\textasciicircum{}")
+        .translate(_BIB_SPECIAL)
+    )
+
+
+def _bib_key(title: str, author: str, year: int | None, taken: set[str]) -> str:
+    """A BibTeX key a person could guess: the first author's surname, the year, the
+    title's first real word; the next letter of the alphabet when two papers share them."""
+    words = author.split()
+    surname = re.sub(r"[^a-z]", "", words[-1].casefold()) if words else ""
+    word = next(
+        (w for w in re.findall(r"[a-z0-9]+", title.casefold()) if len(w) > 2 and w not in _BIB_FILLERS),
+        "",
+    )
+    stem = f"{surname or 'anon'}{year or 'nd'}{word}"
+    key, n = stem, ord("a")
+    while key in taken:
+        key = f"{stem}{chr(n)}"
+        n += 1
+    taken.add(key)
+    return key
+
+
+def _file_stem(name: str) -> str:
+    """A name as a file can be called: letters, digits, a dot, a dash."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "project"
+
+
+def bibliography(project_id: str, fmt: str) -> dict | None:
+    """A project's papers as a bibliography (`fmt` is `bib` or `md`), by author; None
+    when the project is unknown."""
+    with _db() as con:
+        project = con.execute("SELECT name FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if not project:
+            return None
+        rows = con.execute(
+            "SELECT b.* FROM books b JOIN book_projects bp ON bp.book_id = b.id"
+            " WHERE bp.project_id = ? ORDER BY b.author COLLATE NOCASE, b.title COLLATE NOCASE",
+            (project_id,),
+        ).fetchall()
+    name = _file_stem(project["name"])
+    if fmt == "md":
+        lines = [f"# {project['name']}", ""]
+        for row in rows:
+            paper = _book(row)
+            when = f" ({paper['year']})" if paper["year"] else ""
+            lines.append(f"- {paper['author'] or 'Unknown author'}{when}. *{paper['title']}*.")
+            lines.append(f"  `{row['path']}`")
+        return {"text": "\n".join(lines) + "\n", "filename": f"{name}.md"}
+    taken: set[str] = set()
+    entries = []
+    for row in rows:
+        paper = _book(row)
+        fields = [
+            f"  title = {{{_tex(paper['title'])}}}",
+            f"  author = {{{_tex(paper['author'])}}}",
+        ]
+        if paper["year"]:
+            fields.append(f"  year = {{{paper['year']}}}")
+        fields.append(f"  file = {{{row['path']}}}")
+        key = _bib_key(paper["title"], paper["author"], paper["year"], taken)
+        entries.append(f"@misc{{{key},\n" + ",\n".join(fields) + "\n}")
+    return {"text": "\n\n".join(entries) + "\n", "filename": f"{name}.bib"}
+
+
+def _fetch(url: str) -> bytes:
+    """A file from the web for "New from clipboard", read whole and no further than
+    MAX_DOWNLOAD."""
+    request = urllib.request.Request(url, headers={"User-Agent": "research4dummies"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read(MAX_DOWNLOAD + 1)
+
+
+def _register(path: Path) -> dict:
+    if book_by_path(path) is not None:
+        raise NotImported("Already in the library")
+    book = add_book(path)
+    if book is None:
+        raise NotImported("Not a readable PDF")
+    return book
+
+
+def _download(url: str, name: str, download_dir: Path | None) -> dict:
+    """Fetch a PDF from `url` into `download_dir` and register it."""
+    if download_dir is None:
+        raise NotImported("Needs a folder to save downloads into")
+    dest = download_dir / name
+    if not dest.is_file():
+        try:
+            data = _fetch(url)
+        except OSError as exc:
+            raise NotImported(f"Could not download it ({exc.strerror or exc})") from exc
+        if len(data) > MAX_DOWNLOAD:
+            raise NotImported("Larger than 64 MB")
+        if not data.startswith(b"%PDF"):
+            raise NotImported("What came back is not a PDF")
+        download_dir.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    return _register(dest)
+
+
+def _import_entry(entry: str, download_dir: Path | None) -> list[dict]:
+    """One line of the clipboard: a PDF's path, a folder of them, an arXiv id or link,
+    or a link to a PDF."""
+    path = Path(entry.removeprefix("file://")).expanduser()
+    if entry.startswith(("file://", "/", "~")) or path.exists():
+        if path.is_dir():
+            added, unreadable = import_folder(path)
+            if not added:
+                raise NotImported(
+                    "Already in the library"
+                    if not unreadable
+                    else f"Not readable PDFs: {', '.join(unreadable)}"
+                )
+            return added
+        if not path.is_file():
+            raise NotImported("No file at that path")
+        return [_register(path)]
+    arxiv = ARXIV_LINK.match(entry) or ARXIV_ID.match(entry)
+    if arxiv:
+        paper = arxiv.group(1)
+        return [_download(f"https://arxiv.org/pdf/{paper}", f"{paper}.pdf", download_dir)]
+    if entry.startswith(("http://", "https://")):
+        url = urlparse(entry)
+        name = _file_stem(unquote(url.path.rsplit("/", 1)[-1]) or url.netloc)
+        return [_download(entry, name if name.lower().endswith(".pdf") else f"{name}.pdf", download_dir)]
+    raise NotImported("Not a path on this computer, an arXiv id or a link")
+
+
+def import_clipboard(text: str, download_dir: Path | None) -> dict:
+    """Register what the clipboard holds, one entry to a line (see `_import_entry`):
+    the books added, and for each line that could not be, why."""
+    added: list[dict] = []
+    errors: list[dict] = []
+    for number, raw in enumerate(text.splitlines(), start=1):
+        entry = raw.strip().strip("\"'").strip()
+        if not entry:
+            continue
+        try:
+            added.extend(_import_entry(entry, download_dir))
+        except (NotImported, OSError) as exc:
+            errors.append({"line": number, "reason": str(exc)[:200]})
+    return {"added": added, "errors": errors}
 
 
 ELEMENT_SLACK = 0.5  # points two anchors may differ by and still be one element of the page

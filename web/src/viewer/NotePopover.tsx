@@ -2,7 +2,14 @@ import { useEffect, useState, type Ref } from "react";
 import Latex from "../panels/Latex";
 import Icon from "../Icon";
 import Artifacts, { type ArtifactState, type ArtifactType } from "../panels/Artifacts";
-import { highlightCropUrl, FIGURE_QUOTE, type Answer, type Connection, type Highlight } from "../lib/api";
+import {
+  highlightCropUrl,
+  FIGURE_QUOTE,
+  workedNote,
+  type Answer,
+  type Connection,
+  type Highlight,
+} from "../lib/api";
 
 const COPIED_MS = 1500; // how long "Copied" stands in for the Copy button
 
@@ -89,7 +96,11 @@ export default function NotePopover({
   };
 
   return (
-    <div className="note-pop" ref={ref} aria-label={`Note ${highlight.number}`}>
+    <div
+      className={`note-pop${workedNote(highlight, answers, connections) ? " is-worked" : ""}`}
+      ref={ref}
+      aria-label={`Note ${highlight.number}`}
+    >
       <header className="note-pop-top">
         <div className="note-pop-bar">
           <span className="note-pop-dot" aria-hidden="true" />

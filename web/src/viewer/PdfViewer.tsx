@@ -13,6 +13,7 @@ import {
   pushReaderState,
   selectionText,
   setProgress,
+  workedNote,
   type Answer,
   type Book,
   type Capture,
@@ -102,12 +103,26 @@ function selectionKind(sel: Selection, pageEl: HTMLElement, scale: number, inlin
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
-type Mode = "single" | "double";
+type Mode = "single" | "double" | "continuous";
 const ZOOM_STEP = 1.2;
 const PAGE_PAD = 16; // padding around pages inside the scroll area
 const PROGRESS_DELAY = 300; // ms of quiet after a page change before saving where the reader is
 const RESIZE_SETTLE_MS = 120; // ms of a width standing still before the pages are laid out for it
 const FLASH_MS = 1600; // how long a jumped-to highlight stands out
+
+/** The page mode the bar's button switches to from each one, as the button reads it. */
+const NEXT_MODE: Record<Mode, { mode: Mode; label: string; title: string }> = {
+  single: { mode: "double", label: "2-up", title: "Switch to two pages" },
+  double: { mode: "continuous", label: "Scroll", title: "Switch to a continuous scroll" },
+  continuous: { mode: "single", label: "1-up", title: "Switch to one page" },
+};
+
+// the continuous mode: how far past the viewport, in its heights, a page is drawn, and
+// how much further it stays drawn once it is, so one at the edge does not flicker
+const DRAW_BEYOND = 0.5;
+const KEEP_BEYOND = 1.5;
+/** The continuous mode's keys, and how far each scrolls the viewport, in its heights. */
+const SCROLL_KEYS: Record<string, number> = { ArrowDown: 0.15, ArrowUp: -0.15, PageDown: 0.9, PageUp: -0.9 };
 
 const clampPage = (page: number, pageCount: number) =>
   Math.max(1, Math.min(page, Math.max(pageCount, 1)));
@@ -168,8 +183,7 @@ type Hoverable = Omit<PageBlock, "bbox" | "lines"> & { bbox: Quad; lines: Quad[]
 
 /** What the pointer rests on, once it has rested a moment: a passage to act on (a
  * block of the page, or the text just selected), or a note already kept of what is
- * under it, shown whole with what the agent has made of it. `box` is outlined,
- * `line` is under the pointer. */
+ * under it, whose menu opens its card. `box` is outlined, `line` is under the pointer. */
 type Target =
   | {
       key: string;
@@ -184,8 +198,9 @@ type Target =
   | { key: string; kind: "info"; page: number; highlight: Highlight; box: Quad; line: Quad };
 
 /** A float over the page: what it is shown for and where. A pinned one (a text
- * selection's) stays until it is used or dismissed, wherever the pointer goes. A
- * note's card has no spot: it is centered in the viewport, and stays until dismissed. */
+ * selection's) stays until it is used or dismissed, wherever the pointer goes. The
+ * menus, a passage's and a kept note's, sit over the pointer's line. A note's card has
+ * no spot: it is centered in the viewport, and stays until dismissed. */
 type Floater = { target: Target; spot: Spot | null; pinned: boolean };
 
 /** What a float's buttons keep: a block of the page, or a selection of text or of a formula. */
@@ -201,9 +216,20 @@ type Kept = {
  * is how much of it fits. */
 type Spot = { x: number; y: number; below: boolean; room: number };
 
+/** A page laid out on the stage, and the render still running for it, if any. */
+type Mounted = { el: HTMLElement; task: pdfjs.RenderTask | null };
+
+/** The continuous mode: the pages to have drawn, and the wider band they stay drawn in. */
+type Drawn = { draw: [number, number]; keep: [number, number] } | null;
+
+/** Where the reader is in the continuous mode, as the page under the top of the
+ * viewport and how far into it that top lies: a place to come back to after a change
+ * of zoom or width. */
+type Place = { page: number; into: number };
+
 const MENU_HALF_WIDTH = 180; // half of the widest float, to keep it on the page
 const DWELL_MS = 250; // how long the pointer rests before the float opens
-const JUMP_SCROLL_MS = 300; // scroll events in this window are the jump's own, not the reader's
+const JUMP_SCROLL_MS = 300; // scroll events in this window are the app's own, not the reader's
 const SAME_NOTE_PT = 4; // how far (page points) a selection's box may lie from its note's
 const GRACE_MS = 300; // how long a shown float outlives the pointer leaving it
 const COOLDOWN_MS = 400; // after a float is dismissed, the pointer rests anew before one opens
@@ -327,28 +353,33 @@ export default function PdfViewer({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [flashId, setFlashId] = useState<string | null>(null);
+  // the continuous mode: each page's size, read once before its sheets are laid out;
+  // the pages to have drawn near the viewport
+  const [sizes, setSizes] = useState<{ width: number; height: number }[] | null>(null);
+  const [drawn, setDrawn] = useState<Drawn>(null);
   // the float over the page: what it is shown for, and where it is put
   const [float, setFloat] = useState<Floater | null>(null);
   const shownKey = useRef<string | null>(null); // the passage the float is shown for
   const pendingKey = useRef<string | null>(null); // ... the one the pointer has just come to
   const dwell = useRef<number>(undefined);
   // the pointer has left the float's passage: it is kept this long, then follows
-  // the pointer to what it rests on now, if anything
+  // the pointer to what it rests on now, if any
   const grace = useRef<number | undefined>(undefined);
   const next = useRef<{ target: Target; clientX: number } | null>(null);
   const pressing = useRef(false); // the button is held: a selection may be being dragged
   const cooldown = useRef(0); // until this moment a dismissed float's passage does not reopen one
   // the note a jump from the notes opens its card for, until the page change the jump
-  // causes has been made; the scroll it brings is not the reader's leaving
+  // causes has been made; the scroll or page button is not the reader's leaving
   const jumpOpens = useRef<string | undefined>(undefined);
-  const jumpScrolled = useRef(0);
+  const ownScrollAt = useRef(0); // when the app last scrolled the page itself (a jump, a key)
 
   const rootRef = useRef<HTMLDivElement>(null);
   const floatRef = useRef<HTMLDivElement>(null); // the float is outside the scroll area, under the pointer all the same
   const [rootHeight, setRootHeight] = useState(0); // a float over a line is put from the root's foot
   const scrollRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const renderTasksRef = useRef<pdfjs.RenderTask[]>([]);
+  // the pages on the stage, by number, with the render running for each
+  const mounted = useRef(new Map<number, Mounted>());
   const viewports = useRef(new WeakMap<HTMLElement, PageViewport>());
   // the same viewports unflipped: their matrix takes the top-left frame the
   // server's blocks are in (the rendering viewport flips y, as PDF has it up)
@@ -363,13 +394,25 @@ export default function PdfViewer({
   const painted = useRef("");
   const rendering = useRef(false);
   const flashTimer = useRef<number>(undefined);
+  // the continuous mode: the scale its pages are drawn at; a page to scroll to once its
+  // sheet is laid out; where the reader was before the sheets are laid out again
+  const scale = useRef(1);
+  const scrollTo = useRef<number | null>(null);
+  const place = useRef<Place | null>(null);
+  const laid = useRef(false); // the continuous sheets are on the stage
+  // what is drawn over the pages, for every painting wherever it runs
+  const overlays = useRef({ highlights, pending, flashId });
+
+  useEffect(() => {
+    overlays.current = { highlights, pending, flashId };
+  });
 
   const pageCount = book.page_count;
   const pageStep = mode === "double" ? 2 : 1;
 
   // Track container width for fit-width scaling.
-  // Re-runs when loading/error resolve: the scroll container only exists in
-  // the loaded tree, and this effect must not bail out permanently on mount.
+  // Re-runs when loading/error resolve: the scroll container only exists in the
+  // loaded tree, and this effect must not bail out permanently on mount.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -469,13 +512,12 @@ export default function PdfViewer({
   // its card over the page.
   useEffect(() => {
     if (!jump) return;
-    setPage(clampPage(jump.page, pageCount));
+    goTo(jump.page);
     setFlashId(jump.highlightId ?? null);
     const noted = jump.highlightId ? highlights.find((h) => h.id === jump.highlightId) : undefined;
     if (!noted) return;
     jumpOpens.current = `info:${noted.id}`;
-    jumpScrolled.current = Date.now();
-    openAt(infoTarget(noted));
+    openCard(noted);
   }, [jump, pageCount]);
 
   /** The float goes. `again` false when an action was taken: the passage may then
@@ -546,17 +588,24 @@ export default function PdfViewer({
 
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
-  // Keyboard arrows; ignore while typing in inputs.
+  // Keyboard: the left and right arrows turn the page, and in the continuous mode the
+  // vertical arrows and Page Up/Down scroll it, a page being longer than the viewport.
+  // Each is the app's own, not the browser's to scroll as well. Ignored while typing
+  // in inputs or working in a float.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.closest(".page-float"))) return;
-      if (e.key === "ArrowLeft") setPage((p) => clampPage(p - pageStep, pageCount));
-      else if (e.key === "ArrowRight") setPage((p) => clampPage(p + pageStep, pageCount));
+      const scroll = mode === "continuous" ? SCROLL_KEYS[e.key] : undefined;
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && scroll === undefined) return;
+      e.preventDefault();
+      if (e.key === "ArrowLeft") goTo(page - pageStep);
+      else if (e.key === "ArrowRight") goTo(page + pageStep);
+      else if (scroll !== undefined) scrollRef.current?.scrollBy({ top: scroll * scrollRef.current.clientHeight });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pageStep, pageCount]);
+  }, [page, pageStep, mode]);
 
   /** Draw this page's highlights (saved ones, the pending one) over its canvas. */
   const paintHighlights = (pageEl: HTMLElement) => {
@@ -566,9 +615,14 @@ export default function PdfViewer({
     const layer = document.createElement("div");
     layer.className = "highlight-layer";
     const num = Number(pageEl.dataset.page);
+    const { highlights, pending, flashId } = overlays.current;
     const marks: Mark[] = highlights
       .filter((h) => h.page === num)
-      .map((h) => ({ quads: h.quads, className: "highlight", id: h.id }));
+      .map((h) => ({
+        quads: h.quads,
+        className: workedNote(h, answers, connections) ? "highlight highlight-worked" : "highlight",
+        id: h.id,
+      }));
     if (pending && pending.page === num) {
       marks.push({ quads: pending.quads, className: "highlight highlight-pending" });
     }
@@ -592,8 +646,12 @@ export default function PdfViewer({
 
   /** Bring the flashed highlight into view, then let it settle back after FLASH_MS. */
   const revealFlash = (stageEl: HTMLElement) => {
-    if (!flashId) return;
-    stageEl.querySelector(".highlight-flash")?.scrollIntoView({ block: "center" });
+    if (!overlays.current.flashId) return;
+    const mark = stageEl.querySelector(".highlight-flash");
+    if (mark) {
+      ownScrollAt.current = Date.now(); // the scroll to it is the app's own
+      mark.scrollIntoView({ block: "center" });
+    }
     window.clearTimeout(flashTimer.current);
     flashTimer.current = window.setTimeout(() => {
       stageEl.querySelectorAll(".highlight-flash").forEach((el) => {
@@ -620,12 +678,11 @@ export default function PdfViewer({
     return blocks;
   };
 
-  /** The page element under the pointer; null off every page. */
+  /** The page element under the pointer and its viewport; null off every page. */
   const pointedAt = (target: EventTarget | null) => {
-    const pageEl = target instanceof Element ? target.closest<HTMLElement>(".viewer-page") : null;
-    const viewport = pageEl && viewports.current.get(pageEl);
-    if (!pageEl || !viewport) return null;
-    return pageEl;
+    const el = target instanceof Element ? target.closest<HTMLElement>(".viewer-page") : null;
+    const viewport = el && viewports.current.get(el);
+    return el && viewport ? { el, viewport } : null;
   };
 
   /** What a passage becomes when it is kept: its boxes on the page and its words.
@@ -687,11 +744,11 @@ export default function PdfViewer({
     return found;
   };
 
-  /** What the pointer rests on: a note the agent has worked on, shown whole; else
-   * the page's block under it, to act on. Null over a blank margin. */
+  /** What the pointer rests on: a kept note, whose menu opens its card; else the
+   * page's block under it, to act on. Null over a blank margin. */
   const targetAt = (pageEl: HTMLElement, x: number, y: number): Target | null => {
     const num = Number(pageEl.dataset.page);
-    // what is kept of this element already: its note, with what the agent has made of it
+    // what is kept of this element already: its note
     const noted = highlights.find((h) => h.page === num && h.quads.some((q) => contains(q, x, y)));
     if (noted) {
       // the line the pointer is on, so a hover to come speaks of it
@@ -728,9 +785,9 @@ export default function PdfViewer({
   // The pointer resting on a passage outlines it; once it has rested a moment,
   // what can be done with it floats over the pointer's line: a run of text, an
   // equation or a figure to keep, explain, and so on; or, for a passage the agent
-  // has already worked on, what it said. A click keeps an equation or a figure
-  // whole; text is kept by dragging over it, and the drag's selection gets the
-  // same float, pinned until it is used or dismissed.
+  // has already worked on, a menu that opens what it said. A click keeps an equation
+  // or a figure whole, opens a kept note, and text is kept by dragging over it, the
+  // drag's selection getting the same float, pinned until it is used or dismissed.
   const hover = (e: React.MouseEvent) => {
     // over the float, the bridge included: it stays, wherever the pointer was between
     if (e.target instanceof Element && e.target.closest(".page-float")) {
@@ -746,12 +803,12 @@ export default function PdfViewer({
       if (float) closeFloat();
       return;
     }
-    const pageEl = pointedAt(e.target);
-    const box = pageEl && hoverBoxes.current.get(pageEl);
-    const viewport = pageEl && viewports.current.get(pageEl);
+    const at = pointedAt(e.target);
     const root = rootRef.current;
-    
-    if (!pageEl || !box || !viewport || !root) return;
+    if (!at || !root) return;
+    const { el: pageEl, viewport } = at;
+    const box = hoverBoxes.current.get(pageEl);
+    if (!box) return;
     const rect = pageEl.getBoundingClientRect();
     const x = (e.clientX - rect.left) / viewport.scale;
     const y = (e.clientY - rect.top) / viewport.scale;
@@ -788,7 +845,7 @@ export default function PdfViewer({
 
     // shown for another passage: the pointer has left it. It stays a grace period,
     // so that it does not vanish on the way to itself or flicker between lines;
-    // then it gives way to what is under the pointer, if anything.
+    // then it gives way to what is under the pointer, if any.
     if (float) {
       next.current = target && { target, clientX: e.clientX };
       if (grace.current === undefined) {
@@ -826,16 +883,11 @@ export default function PdfViewer({
     line: highlight.quads[0],
   });
 
-  /** A note's card goes to the center of the viewport, wherever its passage is; a
-   * menu is put over the pointer's line of its passage (under the passage when there
-   * is no room over it), inside the page's width and the viewer's height. */
+  /** A float goes over the pointer's line of its passage (under the passage when
+   * there is no room over it), inside the page's width and the viewer's height: a
+   * passage's menu, or a kept note's. */
   const openAt = (target: Target, clientX = 0, pinned = false) => {
     shownKey.current = target.key;
-    // the card needs no page laid out, so it opens for a note on a page still to come
-    if (target.kind !== "menu") {
-      setFloat({ target, spot: null, pinned: false });
-      return;
-    }
     const pageEl = stageRef.current?.querySelector<HTMLElement>(`.viewer-page[data-page="${target.page}"]`);
     const viewport = pageEl && viewports.current.get(pageEl);
     const root = rootRef.current;
@@ -859,12 +911,20 @@ export default function PdfViewer({
     });
   };
 
+  /** A kept note's card goes to the center of the viewport, wherever its passage is,
+   * and stays until it is dismissed; the card needs no page laid out. */
+  const openCard = (highlight: Highlight) => {
+    const target = infoTarget(highlight);
+    shownKey.current = target.key;
+    setFloat({ target, spot: null, pinned: false });
+  };
+
   const leave = (e: React.MouseEvent) => {
     // into the float, which is laid outside the scroll area: it stays
     if (e.relatedTarget instanceof Node && floatRef.current?.contains(e.relatedTarget)) return;
     // a pinned float stays too: only a click, Escape, a scroll or an action dismiss it;
     // so does a note's card, wherever the pointer goes from its passage
-    if (float?.pinned || float?.target.kind !== "menu") return;
+    if (float?.pinned || float?.spot === null) return;
     closeFloat();
     for (const pageEl of stageRef.current?.querySelectorAll<HTMLElement>(".viewer-page") ?? []) {
       const box = hoverBoxes.current.get(pageEl);
@@ -888,8 +948,9 @@ export default function PdfViewer({
 
   const release = async (e: React.MouseEvent) => {
     if (e.button !== 0) return;
-    const pageEl = pointedAt(e.target);
-    if (!pageEl) return;
+    const at = pointedAt(e.target);
+    if (!at) return;
+    const { el: pageEl, viewport } = at;
     const num = Number(pageEl.dataset.page);
 
     // the release of a drag over text: the selection is what the float is for, its
@@ -898,14 +959,10 @@ export default function PdfViewer({
     const sel = window.getSelection();
     const from = sel && sel.rangeCount > 0 && !sel.isCollapsed ? selectedPage(sel) : null;
     if (from && sel) {
-      const viewport = viewports.current.get(from);
-      const quads = from === pageEl && viewport ? selectionQuads(sel, from, viewport.scale) : [];
+      const quads = from === pageEl ? selectionQuads(sel, pageEl, viewport.scale) : [];
       if (quads.length) {
         // a few words dragged over a formula are the formula; a sentence with formulas in it is text
-        const blockKind =
-          from === pageEl && viewport
-            ? selectionKind(sel, from, viewport.scale, inlineOf.current.get(from) ?? [])
-            : "text";
+        const blockKind = selectionKind(sel, pageEl, viewport.scale, inlineOf.current.get(pageEl) ?? []);
         // the words of a note kept already are that note, not a passage to keep anew.
         // They are known by their words: a line kept whole rests on the page's own
         // line box, and the same words dragged over give boxes a point or two off
@@ -923,7 +980,7 @@ export default function PdfViewer({
         if (noted) {
           // selected, the words would be dragged instead of selected anew next time
           sel.removeAllRanges();
-          openAt(infoTarget(noted));
+          openCard(noted);
           return;
         }
         openAt(
@@ -944,40 +1001,149 @@ export default function PdfViewer({
       }
     }
 
-    // a click that selected nothing keeps an equation or a figure whole; a click
-    // on text keeps nothing (its words are kept from the float, or by dragging)
+    // a click that selected nothing: on a kept note it opens the note's card; an
+    // equation or a figure it keeps whole; on text it keeps nothing (its words are
+    // kept from the float, or by dragging)
+    const rect = pageEl.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / viewport.scale;
+    const y = (e.clientY - rect.top) / viewport.scale;
+    const noted = highlights.find((h) => h.page === num && h.quads.some((q) => contains(q, x, y)));
+    if (noted) {
+      openCard(noted);
+      return;
+    }
     const block = resting.current.get(pageEl);
     if (!block) return;
     onCapture((await captureOf({ block, page: num }))!);
   };
 
-  // Render the visible page(s) + text layer + highlights.
+  /** Take a page off the stage: its render, if still running, is cancelled. */
+  const unmountPage = (num: number) => {
+    const page = mounted.current.get(num);
+    page?.task?.cancel();
+    page?.el.remove();
+    mounted.current.delete(num);
+  };
+  const unmountAll = () => {
+    for (const num of [...mounted.current.keys()]) unmountPage(num);
+  };
+  useEffect(() => unmountAll, []);
+
+  /** Lay one page out at `scale` inside `host`: its sheet sized, its highlights, its
+   * canvas rendered, then its text layer and what the pointer can rest on. Resolves
+   * when the page is whole, or at once if it is taken off the stage while being made. */
+  const mountPage = async (doc: PDFDocumentProxy, num: number, scale: number, host: HTMLElement) => {
+    const pdfPage = await doc.getPage(num);
+    if (!host.isConnected) return;
+    const viewport = pdfPage.getViewport({ scale });
+    const pageEl = document.createElement("div");
+    pageEl.className = "viewer-page";
+    pageEl.dataset.page = String(num);
+    pageEl.style.width = `${viewport.width}px`;
+    pageEl.style.height = `${viewport.height}px`;
+    pageEl.style.setProperty("--scale-factor", String(scale));
+    viewports.current.set(pageEl, viewport);
+    layouts.current.set(
+      pageEl,
+      pdfPage.getViewport({ scale, dontFlip: true }),
+    );
+
+    const canvas = document.createElement("canvas");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(viewport.width * dpr);
+    canvas.height = Math.floor(viewport.height * dpr);
+    canvas.style.width = `${viewport.width}px`;
+    canvas.style.height = `${viewport.height}px`;
+    pageEl.appendChild(canvas);
+
+    const me: Mounted = { el: pageEl, task: null };
+    mounted.current.set(num, me);
+    host.appendChild(pageEl);
+    paintHighlights(pageEl);
+    // the page is whole only while it is the one mounted under its number
+    const live = () => mounted.current.get(num) === me;
+    me.task = pdfPage.render({
+      canvas,
+      viewport,
+      transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
+    });
+    try {
+      await me.task.promise;
+      if (!live()) return;
+      const textDiv = document.createElement("div");
+      textDiv.className = "textLayer";
+      pageEl.appendChild(textDiv);
+      const tl = new TextLayer({
+        textContentSource: pdfPage.streamTextContent(),
+        container: textDiv,
+        viewport,
+      });
+      await tl.render();
+      if (!live()) return;
+      textDiv.style.width = `${viewport.width}px`;
+      textDiv.style.height = `${viewport.height}px`;
+
+      const hoverBox = document.createElement("div");
+      hoverBox.className = "hover-box";
+      hoverBox.hidden = true;
+      pageEl.appendChild(hoverBox);
+      hoverBoxes.current.set(pageEl, hoverBox);
+      void blocksOf(num).then((blocks) => {
+        if (!live()) return;
+        const layout = layouts.current.get(pageEl);
+        if (!layout) return;
+        const laid = blocks.map((block) => ({
+          ...block,
+          bbox: toLaidOut(block.bbox, layout),
+          lines: block.lines.map((line) => toLaidOut(line, layout)),
+        }));
+        hoverable.current.set(pageEl, laid);
+        // the formulas set inside the page's sentences, and the text layer's pieces
+        // that are one of them whole, marked as math for what reads the layer
+        const inlines: Inline[] = laid.flatMap((block) =>
+          (block.inline ?? []).map(([box, text]) => ({ box, text })),
+        );
+        inlineOf.current.set(pageEl, inlines);
+        if (inlines.length) {
+          const page = pageEl.getBoundingClientRect();
+          for (const span of pageEl.querySelectorAll<HTMLElement>(".textLayer span")) {
+            const r = span.getBoundingClientRect();
+            const cover = mathCover(
+              [(r.left - page.left) / scale, (r.top - page.top) / scale, r.width / scale, r.height / scale],
+              inlines,
+            );
+            if (cover < 0.9) continue;
+            span.dataset.contentType = "math";
+            span.dataset.mathKind = "inline";
+          }
+        }
+      });
+    } catch (e) {
+      // a page taken off the stage has its render cancelled: that is no failure
+      if (!live() || (e instanceof Error && e.name === "RenderingCancelledException")) return;
+      throw e;
+    }
+  };
+
+  // The paged modes: the page shown (two in the double one), laid out again when the
+  // page, the mode, the zoom or the width changes. Overlays alone are painted by the
+  // effect below.
   useEffect(() => {
     const stageEl = stageRef.current;
-    if (!doc || containerWidth <= 0 || !stageEl) return;
-
+    if (!doc || mode === "continuous" || containerWidth <= 0 || !stageEl) return;
     const geometry = `${page}|${mode}|${zoom}|${containerWidth}`;
-    const settled = geometry === painted.current && !rendering.current;
-    if (settled && stageEl.querySelector(".viewer-page")) {
-      // Only the overlays changed (a capture pending or saved, a jump): the pages stay.
-      for (const pageEl of stageEl.querySelectorAll<HTMLElement>(".viewer-page")) {
-        paintHighlights(pageEl);
-      }
-      revealFlash(stageEl);
-      return;
-    }
+    // the same pages at the same size are already on the stage: nothing to lay out
+    if (geometry === painted.current && !rendering.current) return;
     painted.current = geometry;
     rendering.current = true;
-
     let cancelled = false;
-    for (const task of renderTasksRef.current) task.cancel();
-    renderTasksRef.current = [];
+    unmountAll();
     stageEl.replaceChildren();
 
     const run = async () => {
       try {
         const pages =
-          mode === "double" && page + 1 <= book.page_count ? [page, page + 1] : [page];
+          mode === "double" && page + 1 <= pageCount ? [page, page + 1] : [page];
 
         // Fit-width base scale from the first displayed page; in double mode
         // both pages must fit the same width.
@@ -986,95 +1152,9 @@ export default function PdfViewer({
         const base =
           (containerWidth - PAGE_PAD * 2) /
           (probe.getViewport({ scale: 1 }).width * pages.length);
-        const scale = base * zoom;
-
         for (const num of pages) {
           if (cancelled) return;
-          const pdfPage = num === pages[0] ? probe : await doc.getPage(num);
-          if (cancelled) return;
-          const viewport = pdfPage.getViewport({ scale });
-
-          const pageEl = document.createElement("div");
-          pageEl.className = "viewer-page";
-          pageEl.dataset.page = String(num);
-          pageEl.style.width = `${viewport.width}px`;
-          pageEl.style.height = `${viewport.height}px`;
-          pageEl.style.setProperty("--scale-factor", String(scale));
-          viewports.current.set(pageEl, viewport);
-          layouts.current.set(
-            pageEl,
-            pdfPage.getViewport({ scale, dontFlip: true }),
-          );
-
-          const canvas = document.createElement("canvas");
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          canvas.width = Math.floor(viewport.width * dpr);
-          canvas.height = Math.floor(viewport.height * dpr);
-          canvas.style.width = `${viewport.width}px`;
-          canvas.style.height = `${viewport.height}px`;
-          pageEl.appendChild(canvas);
-
-          paintHighlights(pageEl);
-          stageEl.appendChild(pageEl);
-
-          const renderTask = pdfPage.render({
-            canvas,
-            viewport,
-            transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
-          });
-          renderTasksRef.current.push(renderTask);
-          await renderTask.promise;
-          if (cancelled) return;
-
-          const textDiv = document.createElement("div");
-          textDiv.className = "textLayer";
-          pageEl.appendChild(textDiv);
-          const tl = new TextLayer({
-            textContentSource: pdfPage.streamTextContent(),
-            container: textDiv,
-            viewport,
-          });
-          await tl.render();
-          if (cancelled) return;
-          textDiv.style.width = `${viewport.width}px`;
-          textDiv.style.height = `${viewport.height}px`;
-
-          const hoverBox = document.createElement("div");
-          hoverBox.className = "hover-box";
-          hoverBox.hidden = true;
-          pageEl.appendChild(hoverBox);
-          hoverBoxes.current.set(pageEl, hoverBox);
-          void blocksOf(num).then((blocks) => {
-            if (cancelled || !pageEl.isConnected) return;
-            const layout = layouts.current.get(pageEl);
-            if (!layout) return;
-            const laid = blocks.map((block) => ({
-              ...block,
-              bbox: toLaidOut(block.bbox, layout),
-              lines: block.lines.map((line) => toLaidOut(line, layout)),
-            }));
-            hoverable.current.set(pageEl, laid);
-            // the formulas set inside the page's sentences, and the text layer's pieces
-            // that are one of them whole, marked as math for what reads the layer
-            const inlines: Inline[] = laid.flatMap((block) =>
-              (block.inline ?? []).map(([box, text]) => ({ box, text })),
-            );
-            inlineOf.current.set(pageEl, inlines);
-            if (inlines.length) {
-              const { scale } = viewports.current.get(pageEl) ?? { scale: 1 };
-              const page = pageEl.getBoundingClientRect();
-              for (const span of pageEl.querySelectorAll<HTMLElement>(".textLayer span")) {
-                const r = span.getBoundingClientRect();
-                const cover = mathCover(
-                  [(r.left - page.left) / scale, (r.top - page.top) / scale, r.width / scale, r.height / scale],
-                  inlines,
-                );
-                if (cover < 0.9) continue;
-                span.dataset.contentType = "math";
-                span.dataset.mathKind = "inline";
-              }
-            }
-          });
+          await mountPage(doc, num, base * zoom, stageEl);
         }
         rendering.current = false;
         revealFlash(stageEl);
@@ -1090,7 +1170,177 @@ export default function PdfViewer({
     return () => {
       cancelled = true;
     };
-  }, [doc, book, page, mode, zoom, containerWidth, highlights, pending, jump]);
+  }, [doc, page, mode, zoom, containerWidth, pageCount]);
+
+  // Only the overlays changed (a capture pending or saved, a note asked about, a
+  // jump): the pages stay, and what is drawn over them is drawn again.
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+    for (const pageEl of stageEl.querySelectorAll<HTMLElement>(".viewer-page")) paintHighlights(pageEl);
+    revealFlash(stageEl);
+  }, [highlights, pending, answers, connections, jump, flashId]);
+
+  // Continuous: every page's size, read once before any sheet is laid out, so nothing
+  // shifts under the reader as they arrive.
+  useEffect(() => {
+    if (!doc || mode !== "continuous" || sizes) return;
+    let cancelled = false;
+    (async () => {
+      const read: { width: number; height: number }[] = [];
+      for (let num = 1; num <= doc.numPages; num++) {
+        const { width, height } = (await doc.getPage(num)).getViewport({ scale: 1 });
+        if (cancelled) return;
+        read.push({ width, height });
+      }
+      setSizes(read);
+    })().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [doc, mode, sizes]);
+
+  /** Take the reader to a page: in the paged modes it is the page shown; in the
+   * continuous one it is scrolled to the top of the viewport, as soon as its sheet is
+   * laid out. The scroll is the app's own, not the reader's leaving what is shown. */
+  const goTo = (to: number) => {
+    const target = clampPage(to, pageCount);
+    setPage(target);
+    if (mode !== "continuous") return;
+    ownScrollAt.current = Date.now();
+    if (!scrollToPage(target)) scrollTo.current = target;
+  };
+
+  /** Continuous: scroll a page's sheet to the top of the viewport. False when the
+   * sheets are not laid out yet. */
+  const scrollToPage = (num: number): boolean => {
+    const scroll = scrollRef.current;
+    const slot = stageRef.current?.querySelector<HTMLElement>(`.viewer-slot[data-page="${num}"]`);
+    if (!scroll || !slot) return false;
+    // the sheet comes to rest as far from the top as the first one does at scroll 0
+    scroll.scrollTop += slot.getBoundingClientRect().top - scroll.getBoundingClientRect().top - PAGE_PAD;
+    return true;
+  };
+
+  /** Continuous: the reader's place, as the page under the top of the viewport and how
+   * far into it that top lies. Null with no sheet on the stage. */
+  const placeAtTop = (): Place | null => {
+    const scroll = scrollRef.current;
+    const stage = stageRef.current;
+    if (!scroll || !stage) return null;
+    const top = scroll.getBoundingClientRect().top + 1;
+    for (const slot of stage.children) {
+      const r = slot.getBoundingClientRect();
+      if (r.bottom <= top) continue;
+      return { page: Number((slot as HTMLElement).dataset.page), into: Math.max(0, (top - r.top) / r.height) };
+    }
+    return null;
+  };
+
+  // Continuous: the stage is a column of empty sheets, one per page and each its
+  // page's size; the pages themselves are drawn into the sheets near the viewport
+  // (below). Laid out again when the zoom or the width changes, around the place the
+  // reader was; entered from another mode, it opens on the page the reader is on.
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    if (!doc || mode !== "continuous" || !sizes || containerWidth <= 0 || !stageEl) {
+      laid.current = false;
+      return;
+    }
+    scale.current = ((containerWidth - PAGE_PAD * 2) / sizes[0].width) * zoom;
+    unmountAll();
+    stageEl.replaceChildren(
+      ...sizes.map(({ width, height }, at) => {
+        const slot = document.createElement("div");
+        slot.className = "viewer-slot";
+        slot.dataset.page = String(at + 1);
+        slot.style.width = `${width * scale.current}px`;
+        slot.style.height = `${height * scale.current}px`;
+        return slot;
+      }),
+    );
+    const pending = scrollTo.current; // a page asked for before the sheets were laid out
+    const was = laid.current ? place.current : null;
+    place.current = scrollTo.current = null;
+    laid.current = true;
+    if (pending !== null || !was) ownScrollAt.current = Date.now(); // the scroll below is the app's own
+    const scroll = scrollRef.current;
+    if (was && scroll) {
+      // back into the page they were in, as far into it as before
+      const slot = stageEl.querySelector<HTMLElement>(`.viewer-slot[data-page="${was.page}"]`);
+      if (slot) {
+        const r = slot.getBoundingClientRect();
+        scroll.scrollTop += r.top - scroll.getBoundingClientRect().top + was.into * r.height - PAGE_PAD;
+      }
+    } else scrollToPage(pending ?? page);
+    trackScroll();
+    return () => {
+      place.current = placeAtTop(); // read while the old sheets are still laid out
+    };
+  }, [doc, mode, sizes, zoom, containerWidth]);
+
+  /** Continuous, wherever the reader has scrolled to: the page filling most of the
+   * viewport is the one they are on (unless the app scrolled there itself, to a page
+   * it chose), and the pages near the viewport are the ones to have drawn. */
+  const trackScroll = (own = false) => {
+    const scroll = scrollRef.current;
+    const stage = stageRef.current;
+    if (!scroll || !stage) return;
+    const view = scroll.getBoundingClientRect();
+    const slots = stage.children;
+    let keep: [number, number] | null = null;
+    let near: [number, number] | null = null;
+    let current = 0;
+    let shown = 0;
+    for (let at = 0; at < slots.length; at++) {
+      const r = slots[at].getBoundingClientRect();
+      const beyond = Math.max(view.top - r.bottom, r.top - view.bottom, 0);
+      if (beyond > view.height * KEEP_BEYOND) continue;
+      const num = at + 1;
+      keep = [keep?.[0] ?? num, num];
+      if (beyond <= view.height * DRAW_BEYOND) near = [near?.[0] ?? num, num];
+      const visible = Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top);
+      if (visible > shown) {
+        shown = visible;
+        current = num;
+      }
+    }
+    const next: Drawn = near && keep ? { draw: near, keep } : null;
+    // the pages to draw are stated once per change, not once per scroll event
+    setDrawn((was) =>
+      was && next && was.draw[0] === next.draw[0] && was.draw[1] === next.draw[1] &&
+      was.keep[0] === next.keep[0] && was.keep[1] === next.keep[1]
+        ? was
+        : next,
+    );
+    if (!own && current > 0) setPage(current);
+  };
+
+  // Continuous: the pages near the viewport are drawn into their sheets, and dropped
+  // again further off, so the document is whole on the stage and few pages in memory.
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    if (!doc || mode !== "continuous" || !drawn || !stageEl) return;
+    for (const num of [...mounted.current.keys()]) {
+      if (num < drawn.keep[0] || num > drawn.keep[1]) unmountPage(num);
+    }
+    let cancelled = false;
+    (async () => {
+      for (let num = drawn.draw[0]; num <= drawn.draw[1]; num++) {
+        if (cancelled) return;
+        if (mounted.current.has(num)) continue;
+        const slot = stageEl.querySelector<HTMLElement>(`.viewer-slot[data-page="${num}"]`);
+        if (slot) await mountPage(doc, num, scale.current, slot);
+        revealFlash(stageEl);
+      }
+    })().catch((e) => {
+      if (cancelled || (e instanceof Error && e.name === "RenderingCancelledException")) return;
+      setError(e instanceof Error ? e.message : String(e));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [doc, mode, drawn, sizes, zoom, containerWidth]);
 
   if (loading) return <div className="viewer-status">Loading document…</div>;
   if (error)
@@ -1108,6 +1358,11 @@ export default function PdfViewer({
   if (!doc) return null;
 
   const zoomPct = Math.round(zoom * 100);
+  const nextMode = NEXT_MODE[mode];
+  const shown = float?.target;
+  // the float's passage (its menu's buttons), or the kept note whose menu opens its card
+  const passage = shown?.kind === "menu" ? shown : null;
+  const noted = shown?.kind === "info" ? shown : null;
 
   return (
     // the pointer is followed from the root: the float is laid outside the scroll
@@ -1133,25 +1388,24 @@ export default function PdfViewer({
           </button>
           <div className="viewer-seg" role="group" aria-label="Pages and zoom">
             <button
-              onClick={() => setPage(clampPage(page - pageStep, pageCount))}
+              onClick={() => goTo(page - pageStep)}
               title="Previous page"
               aria-label="Previous page"
             >
               <Icon name="arrow-left" />
             </button>
-            <span className="viewer-seg-read mono viewer-seg-mode">{mode}</span>
+            <span className="viewer-seg-read mono viewer-seg-mode">
+              {mode === "continuous" ? "scroll" : mode}
+            </span>
             <button
-              onClick={() => setPage(clampPage(page + pageStep, pageCount))}
+              onClick={() => goTo(page + pageStep)}
               title="Next page"
               aria-label="Next page"
             >
               <Icon name="arrow-right" />
             </button>
-            <button
-              onClick={() => setMode((m) => (m === "single" ? "double" : "single"))}
-              title="Toggle page mode"
-            >
-              {mode === "single" ? "2-up" : "1-up"}
+            <button onClick={() => setMode(nextMode.mode)} title={nextMode.title}>
+              {nextMode.label}
             </button>
             <button onClick={() => setZoom((z) => Math.max(0.25, z / ZOOM_STEP))} title="Zoom out">
               −
@@ -1213,142 +1467,107 @@ export default function PdfViewer({
         }}
         onScroll={(e) => {
           if (e.target !== e.currentTarget) return;
-          if (Date.now() - jumpScrolled.current < JUMP_SCROLL_MS) return;
-          closeFloat();
+          // the app's own scroll (a jump, a page button) is not the reader's leaving
+          const own = Date.now() - ownScrollAt.current < JUMP_SCROLL_MS;
+          if (!own) closeFloat();
+          if (mode === "continuous") trackScroll(own);
         }}
       >
         <div className="viewer-stage" ref={stageRef} data-mode={mode} />
       </div>
-      {float && (() => {
-        const target = float.target;
-        const card = target.kind === "menu" ? (
-            <div
-              className="page-menu"
-              role="toolbar"
-              aria-label="This passage"
-              onKeyDown={(e) => {
-                if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-                const buttons = [
-                  ...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
-                ];
-                const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-                if (at < 0) return;
-                e.preventDefault();
-                buttons[(at + (e.key === "ArrowRight" ? 1 : buttons.length - 1)) % buttons.length]?.focus();
-              }}
-            >
-              <button className="page-menu-btn" onClick={() => void act("add")}>
-                Add to note
-              </button>
-              {agent && (
-                <>
-                  {target.blockKind === "math" && (
-                    <button className="page-menu-btn" onClick={() => void act("visualize")}>
-                      Visualize
-                    </button>
-                  )}
-                  <button className="page-menu-btn" onClick={() => void act("explain")}>
-                    {target.blockKind === "figure" ? "Explain figure" : "Explain"}
-                  </button>
-                  {target.blockKind === "text" && (
-                    <button className="page-menu-btn" onClick={() => void act("connect")}>
-                      Find connections
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          ) : (
-            <NotePopover
-              key={target.highlight.id}
-              ref={floatRef}
-              highlight={target.highlight}
-              bookId={book.id}
-              answers={answers}
-              connections={connections}
-              state={artifactState}
-              onClose={() => closeFloat()}
-              onComment={onComment}
-              onRun={
-                onRun &&
-                ((type, highlight) => {
-                  closeFloat();
-                  onRun(type, highlight);
-                })
-              }
-              onAsk={(highlight) => {
-                closeFloat();
-                onAsk?.(highlight);
-              }}
-              onDeleteAnswer={onDeleteAnswer}
-              onDeleteConnection={onDeleteConnection}
-              onOpen={() => {
-                closeFloat();
-                onOpenNote(target.highlight);
-              }}
-            />
-        );
-        if (float.spot === null || target.kind !== "menu") {
-          // the card in the center of the viewport, over a scrim: a press on the scrim
-          // or anywhere else outside the card closes it
-          return (
-            <div className="page-float page-float-layer">
-              {card}
-            </div>
-          );
-        }
-        return (
-          <div
-            className="page-float"
+      {float && noted && float.spot === null && (
+        // the card in the center of the viewport, over a scrim: a press on the scrim
+        // or anywhere else outside the card closes it
+        <div className="page-float page-float-layer">
+          <NotePopover
+            key={noted.highlight.id}
             ref={floatRef}
-            data-below={float.spot.below ? "" : undefined}
-            // a press on a button must not undo the selection the float is for
-            onMouseDown={(e) => e.preventDefault()}
-            style={
-              float.spot.below
-                ? { left: float.spot.x, top: float.spot.y, maxHeight: float.spot.room }
-                : { left: float.spot.x, bottom: rootHeight - float.spot.y, maxHeight: float.spot.room }
+            highlight={noted.highlight}
+            bookId={book.id}
+            answers={answers}
+            connections={connections}
+            state={artifactState}
+            onClose={() => closeFloat()}
+            onComment={onComment}
+            onRun={
+              onRun &&
+              ((type, highlight) => {
+                closeFloat();
+                onRun(type, highlight);
+              })
             }
+            onAsk={(highlight) => {
+              closeFloat();
+              onAsk?.(highlight);
+            }}
+            onDeleteAnswer={onDeleteAnswer}
+            onDeleteConnection={onDeleteConnection}
+            onOpen={() => {
+              closeFloat();
+              onOpenNote(noted.highlight);
+            }}
+          />
+        </div>
+      )}
+      {float && float.spot !== null && (
+        <div
+          className="page-float"
+          ref={floatRef}
+          data-below={float.spot.below ? "" : undefined}
+          // a press on a button must not undo the selection the float is for
+          onMouseDown={(e) => e.preventDefault()}
+          style={
+            float.spot.below
+              ? { left: float.spot.x, top: float.spot.y, maxHeight: float.spot.room }
+              : { left: float.spot.x, bottom: rootHeight - float.spot.y, maxHeight: float.spot.room }
+          }
+        >
+          <div
+            className="page-menu"
+            role="toolbar"
+            aria-label={noted ? "This note" : "This passage"}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+              const buttons = [
+                ...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+              ];
+              const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+              if (at < 0) return;
+              e.preventDefault();
+              buttons[(at + (e.key === "ArrowRight" ? 1 : buttons.length - 1)) % buttons.length]?.focus();
+            }}
           >
-            <div
-              className="page-menu"
-              role="toolbar"
-              aria-label="This passage"
-              onKeyDown={(e) => {
-                if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-                const buttons = [
-                  ...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
-                ];
-                const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-                if (at < 0) return;
-                e.preventDefault();
-                buttons[(at + (e.key === "ArrowRight" ? 1 : buttons.length - 1)) % buttons.length]?.focus();
-              }}
-            >
-              <button className="page-menu-btn" onClick={() => void act("add")}>
-                Add to note
+            {noted ? (
+              <button className="page-menu-btn" onClick={() => openCard(noted.highlight)}>
+                Expand note
               </button>
-              {agent && (
-                <>
-                  {target.blockKind === "math" && (
-                    <button className="page-menu-btn" onClick={() => void act("visualize")}>
-                      Visualize
+            ) : passage && (
+              <>
+                <button className="page-menu-btn" onClick={() => void act("add")}>
+                  Add to note
+                </button>
+                {agent && (
+                  <>
+                    {passage.blockKind === "math" && (
+                      <button className="page-menu-btn" onClick={() => void act("visualize")}>
+                        Visualize
+                      </button>
+                    )}
+                    <button className="page-menu-btn" onClick={() => void act("explain")}>
+                      {passage.blockKind === "figure" ? "Explain figure" : "Explain"}
                     </button>
-                  )}
-                  <button className="page-menu-btn" onClick={() => void act("explain")}>
-                    {target.blockKind === "figure" ? "Explain figure" : "Explain"}
-                  </button>
-                  {target.blockKind === "text" && (
-                    <button className="page-menu-btn" onClick={() => void act("connect")}>
-                      Find connections
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
+                    {passage.blockKind === "text" && (
+                      <button className="page-menu-btn" onClick={() => void act("connect")}>
+                        Find connections
+                      </button>
+                    )}
+                  </>
+                )}
+              </>
+            )}
           </div>
-        );
-      })()}
+        </div>
+      )}
     </div>
   );
 }

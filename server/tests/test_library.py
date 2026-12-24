@@ -194,6 +194,8 @@ DEFAULT_PREFERENCES = {
     "companion": True,
     "companion_gap": 120,
     "page_mode": "single",
+    "note_color": "#facc15",
+    "worked_color": "#0078c7",
     "explain_style": "",
     "s2_key_set": False,
 }
@@ -210,16 +212,21 @@ def test_the_cover_mode_is_remembered():
 
 
 def test_reading_preferences_are_checked_and_trimmed():
-    for bad in ({"companion_gap": 45}, {"page_mode": "spread"}, {"explain_style": "x" * 601}):
+    for bad in (
+        {"companion_gap": 45}, {"page_mode": "spread"}, {"explain_style": "x" * 601},
+        {"note_color": "yellow"}, {"worked_color": "#12345"}, {"note_color": "#ffffffff"},
+    ):
         assert client.put("/api/preferences", json=bad).status_code == 422
-    assert client.put("/api/preferences", json={"companion_gap": 300, "page_mode": "double"}).status_code == 204
-    assert client.put("/api/preferences", json={"explain_style": "  intuition first  "}).status_code == 204
-    changed = client.get("/api/preferences").json()
-    assert (changed["companion_gap"], changed["page_mode"], changed["explain_style"]) == (
-        300,
-        "double",
-        "intuition first",
+    changed = client.put(
+        "/api/preferences", json={"companion_gap": 300, "page_mode": "continuous", "note_color": " #10B981 "}
     )
+    assert changed.status_code == 204
+    assert client.put("/api/preferences", json={"explain_style": "  intuition first  "}).status_code == 204
+    stored = client.get("/api/preferences").json()
+    assert (
+        stored["companion_gap"], stored["page_mode"], stored["note_color"], stored["explain_style"],
+    ) == (300, "continuous", "#10b981", "intuition first")
+    assert stored["worked_color"] == DEFAULT_PREFERENCES["worked_color"]  # not named: as it was
 
 
 def test_the_semantic_scholar_key_is_kept_in_the_keychain_and_never_returned(isolated_app_state):

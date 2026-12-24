@@ -6,11 +6,13 @@ import {
   connectApiKey,
   connectLocal,
   disconnectProvider,
+  DEFAULT_PREFERENCES,
   fetchOAuthStatus,
   fetchProviders,
   setS2Key,
   startOAuth,
   type ApiProvider,
+  type CoverStyle,
   type PageMode,
   type Preferences,
   type ProviderRow,
@@ -63,10 +65,22 @@ const COMPANION_GAPS = [
 const PAGE_MODES: { id: PageMode; label: string }[] = [
   { id: "single", label: "One page" },
   { id: "double", label: "Two pages" },
+  { id: "continuous", label: "Continuous scroll" },
+];
+
+const COVER_STYLES: { id: CoverStyle; label: string }[] = [
+  { id: "page1", label: "Page 1" },
+  { id: "art", label: "Art" },
 ];
 
 const EXPLAIN_PLACEHOLDER =
   "e.g. Intuition before formalism. I know calculus and linear algebra, not measure theory. Define a symbol the first time it appears.";
+
+/** The two strokes over a kept passage on the page, as the reader may change them. */
+const COLOURS: { key: "note_color" | "worked_color"; label: string }[] = [
+  { key: "note_color", label: "Note" },
+  { key: "worked_color", label: "Note the agent added to" },
+];
 
 export default function SettingsPanel({
   onChanged,
@@ -500,7 +514,59 @@ export default function SettingsPanel({
             </label>
           ))}
         </div>
-        <span className="settings-state">Applies to documents you open from now on.</span>
+        <span className="settings-state">
+          Applies to documents you open from now on; the bar's page button switches while you read.
+        </span>
+
+        <span className="settings-label">Covers in the library</span>
+        <div className="settings-radios">
+          {COVER_STYLES.map((c) => (
+            <label key={c.id} className="radio-row">
+              <input
+                type="radio"
+                name="cover-style"
+                checked={prefs?.cover_style === c.id}
+                onChange={() => void onPrefs({ cover_style: c.id }).catch(reportError)}
+              />
+              {c.label}
+            </label>
+          ))}
+        </div>
+        <span className="settings-state">
+          Page 1 of each paper, or a cover drawn from its title and author.
+        </span>
+
+        <span className="settings-label">Colours on the page</span>
+        <div className="settings-colours">
+          {COLOURS.map(({ key, label }) => (
+            <label key={key} className="settings-colour">
+              <input
+                type="color"
+                aria-label={label}
+                value={prefs?.[key] ?? DEFAULT_PREFERENCES[key]}
+                onChange={(e) => void onPrefs({ [key]: e.target.value } as Partial<Preferences>).catch(reportError)}
+              />
+              {label}
+            </label>
+          ))}
+          {COLOURS.some(({ key }) => prefs && prefs[key] !== DEFAULT_PREFERENCES[key]) && (
+            <button
+              className="btn btn-quiet"
+              onClick={() =>
+                void onPrefs({
+                  note_color: DEFAULT_PREFERENCES.note_color,
+                  worked_color: DEFAULT_PREFERENCES.worked_color,
+                }).catch(reportError)
+              }
+            >
+              Reset colours
+            </button>
+          )}
+        </div>
+        <p className="settings-note">
+          The first over a passage you kept, the second over a note the agent added to: an answer or a
+          connection kept on it.
+        </p>
 
         <label className="settings-check">
           <input

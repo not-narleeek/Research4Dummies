@@ -3,6 +3,7 @@ typographic cover the library shows in its "art" cover mode."""
 
 import re
 import zlib
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def _rgb(color: str) -> tuple[float, float, float]:
 
 
 def inspect(path: Path) -> dict | None:
-    """Title, author and page count of a readable PDF; None for anything else.
+    """Title, author, year and page count of a readable PDF; None for anything else.
 
     Title and author are whitespace-normalised and may be empty: the caller decides
     what to show then (the library falls back to the file name).
@@ -38,8 +39,36 @@ def inspect(path: Path) -> dict | None:
                 "title": " ".join((meta.get("title") or "").split()),
                 "author": " ".join((meta.get("author") or "").split()),
                 "page_count": doc.page_count,
+                "year": _year(meta, path.name),
             }
     except (RuntimeError, OSError, ValueError):  # PyMuPDF's own errors are RuntimeErrors
+        return None
+
+
+# a year on its own in a file name ("Turing 1952 - morphogenesis", not "CS20201"), and
+# where a PDF's own date keeps its year ("D:19520320120000")
+_YEAR_IN_NAME = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
+_YEAR_IN_DATE = re.compile(r"D\s*:\s*((?:19|20)\d{2})")
+
+
+def _year(meta: dict, name: str) -> int | None:
+    """The year a PDF was made: what its own date says, else a year in its file name;
+    None when neither says one that can be (no paper is from the future)."""
+    limit = datetime.now().year + 1
+    made = _YEAR_IN_DATE.match(meta.get("creationDate") or "")
+    named = _YEAR_IN_NAME.search(name)
+    for found in (made.group(1) if made else "", named.group(1) if named else ""):
+        if 1900 <= int(found or 0) <= limit:
+            return int(found)
+    return None
+
+
+def year_of(path: Path) -> int | None:
+    """The year of a PDF on disk (see `_year`); None when it cannot be opened or says none."""
+    try:
+        with pymupdf.open(path) as doc:
+            return _year(doc.metadata or {}, path.name)
+    except (RuntimeError, OSError, ValueError):
         return None
 
 
@@ -1057,3 +1086,33 @@ def crop_region(
             return pixmap.tobytes("png")
     except (RuntimeError, OSError, ValueError):
         return None
+
+
+ANNOT_OPACITY = 0.32  # a highlight's, as the app shades a kept passage on the page
+
+
+def annotated(path: Path, marks: list[dict]) -> bytes:
+    """A copy of the PDF with a highlight on each mark: its `page`, the note's boxes of
+    the page as displayed, its `color` ("#rrggbb") and the `words` the highlight
+    carries, read wherever a PDF reader opens its annotations. Each page keeps the way
+    the file turns it. Raises what PyMuPDF raises when the file cannot be read."""
+    with pymupdf.open(path) as doc:
+        for mark in marks:
+            if mark["page"] > doc.page_count:
+                continue
+            page = doc[mark["page"] - 1]
+            rotation = page.rotation
+            page.set_rotation(0)
+            box = page.rect
+            if rotation in (90, 270):
+                box = pymupdf.Rect(0, 0, box.height, box.width)  # the page as displayed
+            boxes = [to_pdf_rect(q, rotation, box.width, box.height) & page.rect for q in mark["quads"]]
+            boxes = [b for b in boxes if not b.is_empty]
+            if boxes:
+                annot = page.add_highlight_annot(boxes)
+                annot.set_colors(stroke=_rgb(mark["color"]))
+                annot.set_opacity(ANNOT_OPACITY)
+                annot.set_info(content=mark["words"])
+                annot.update()
+            page.set_rotation(rotation)
+        return doc.tobytes(garbage=3, deflate=True)

@@ -3,21 +3,28 @@ import { listFolder, type FolderListing } from "../lib/api";
 import Icon from "../Icon";
 
 type Props = {
-  /** "folder": navigate, then confirm the folder shown. "file": click a PDF to pick it. */
-  mode: "folder" | "file";
+  /** "folder": navigate, then confirm the folder shown. "file": click a PDF to pick it.
+   * "files": tick any number of PDFs, then confirm. */
+  mode: "folder" | "file" | "files";
   title: string;
   /** Folder mode only: the confirm button's label. */
   submitLabel?: string;
-  /** Resolves once the pick is handled (the dialog then closes); rejects to stay open. */
-  onSubmit: (path: string) => Promise<void>;
+  /** A line under the title: what the pick is for. */
+  note?: string;
+  /** Resolves once the pick is handled (the dialog then closes); rejects to stay open.
+   * Files mode takes `onSubmitMany` instead. */
+  onSubmit?: (path: string) => Promise<void>;
+  /** Files mode: the ticked PDFs, once; resolves to close, rejects to stay open. */
+  onSubmitMany?: (paths: string[]) => Promise<void>;
   onClose: () => void;
 };
 
-export default function PathPicker({ mode, title, submitLabel, onSubmit, onClose }: Props) {
+export default function PathPicker({ mode, title, submitLabel, note, onSubmit, onSubmitMany, onClose }: Props) {
   const [listing, setListing] = useState<FolderListing | null>(null);
   const [pathDraft, setPathDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   // Listings can arrive out of order when the reader clicks quickly: only the latest counts.
   const latest = useRef(0);
@@ -53,6 +60,7 @@ export default function PathPicker({ mode, title, submitLabel, onSubmit, onClose
   }, [onClose]);
 
   const submit = async (path: string) => {
+    if (!onSubmit) return;
     setBusy(true);
     try {
       await onSubmit(path);
@@ -64,6 +72,22 @@ export default function PathPicker({ mode, title, submitLabel, onSubmit, onClose
     }
   };
 
+  const submitMany = async () => {
+    if (!onSubmitMany || picked.length === 0) return;
+    setBusy(true);
+    try {
+      await onSubmitMany(picked);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const togglePick = (path: string) =>
+    setPicked((all) => (all.includes(path) ? all.filter((p) => p !== path) : [...all, path]));
+
   const folders = listing?.entries.filter((entry) => entry.kind === "dir") ?? [];
   const pdfs = listing?.entries.filter((entry) => entry.kind === "pdf") ?? [];
   const parent = listing?.parent ?? null;
@@ -74,6 +98,7 @@ export default function PathPicker({ mode, title, submitLabel, onSubmit, onClose
         <h2 id="picker-title" className="dialog-title">
           {title}
         </h2>
+        {note && <p className="lib-dialog-note">{note}</p>}
         <form
           className="picker-path"
           onSubmit={(e) => {
@@ -119,16 +144,21 @@ export default function PathPicker({ mode, title, submitLabel, onSubmit, onClose
               {entry.name}
             </button>
           ))}
-          {mode === "file" &&
+          {(mode === "file" || mode === "files") &&
             pdfs.map((entry) => (
               <button
                 type="button"
                 key={entry.path}
                 className="picker-entry picker-entry-file"
-                onClick={() => void submit(entry.path)}
+                onClick={() => (mode === "files" ? togglePick(entry.path) : void submit(entry.path))}
                 disabled={busy}
                 title={entry.path}
               >
+                {mode === "files" && (
+                  <span className="picker-mark" aria-hidden="true">
+                    {picked.includes(entry.path) ? <Icon name="check" /> : null}
+                  </span>
+                )}
                 {entry.name}
               </button>
             ))}
@@ -142,6 +172,8 @@ export default function PathPicker({ mode, title, submitLabel, onSubmit, onClose
             <span className="picker-hint picker-dialog-error" role="alert">
               {error}
             </span>
+          ) : mode === "files" ? (
+            <span className="picker-hint">{picked.length} selected</span>
           ) : mode === "folder" && listing ? (
             <span className="picker-hint">
               {pdfs.length} PDF{pdfs.length === 1 ? "" : "s"} directly in this folder
@@ -152,6 +184,16 @@ export default function PathPicker({ mode, title, submitLabel, onSubmit, onClose
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
+          {mode === "files" && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void submitMany()}
+              disabled={busy || picked.length === 0}
+            >
+              {busy ? "Working…" : submitLabel ?? "Add selected"}
+            </button>
+          )}
           {mode === "folder" && (
             <button
               type="button"

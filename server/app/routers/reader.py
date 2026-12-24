@@ -12,7 +12,7 @@ class ReaderStateIn(BaseModel):
     page: int
     page_count: int
     zoom: float
-    mode: str  # "single" | "double"
+    mode: str  # "single" | "double" | "continuous"
     title: str
 
 

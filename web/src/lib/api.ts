@@ -19,7 +19,18 @@ export type Book = {
   // name of the exported `<title>.notes.md` beside the PDF; null until one is exported
   notes_file: string | null;
   missing: boolean; // the file has moved or been deleted since it was registered
+  year: number | null; // when it was made, as the file or the reader says
+  pinned: boolean; // kept at the top of the library
+  note_count: number; // notes saved in it
+  projects: ProjectRef[]; // the projects it is filed under, in the rail's order
+  tags: string[]; // its tags, a to z
 };
+
+/** A project as a paper carries it: the catalog's name and its dot's colour. */
+export type ProjectRef = { id: string; name: string; color: string };
+
+/** A project of the catalog, with what it holds. */
+export type Project = ProjectRef & { position: number; paper_count: number; note_count: number };
 
 export type CoverStyle = "page1" | "art";
 
@@ -111,7 +122,7 @@ export type ReaderState = {
   page: number;
   page_count: number;
   zoom: number;
-  mode: "single" | "double";
+  mode: PageMode;
   title: string;
 };
 
@@ -158,6 +169,27 @@ export type OAuthStatus = {
   detail?: string;
 };
 
+/** Why a failed request failed, as its response says it: the error's `detail` when it
+ * carries one, the raw text otherwise, and the app server being down when a server
+ * error says nothing at all. */
+async function failure(res: Response, what: string): Promise<Error> {
+  const text = await res.text().catch(() => "");
+  // A server error with nothing to say is the dev proxy reporting a dead server.
+  if (res.status >= 500 && text === "") return new Error(SERVER_DOWN);
+  let detail: string | null = null;
+  try {
+    const d = (JSON.parse(text) as { detail?: unknown } | null)?.detail;
+    if (typeof d === "string") detail = d;
+    else if (Array.isArray(d)) {
+      // validation errors: [{"msg": "...", ...}]
+      detail = d.map((item) => (typeof item?.msg === "string" ? item.msg : JSON.stringify(item))).join("; ");
+    }
+  } catch {
+    // not JSON: the raw text is all there is
+  }
+  return new Error(detail ?? `${what} failed (${res.status})${text ? `: ${text}` : ""}`);
+}
+
 async function send<T>(method: string, url: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -170,26 +202,7 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
     // Nothing came back at all: the app server is down, not the request.
     throw new Error(SERVER_DOWN);
   }
-  if (!res.ok) {
-    // Error responses carry {"detail": ...}; show that rather than raw JSON.
-    const text = await res.text().catch(() => "");
-    // A server error with nothing to say is the dev proxy reporting a dead server.
-    if (res.status >= 500 && text === "") throw new Error(SERVER_DOWN);
-    let detail: string | null = null;
-    try {
-      const d = (JSON.parse(text) as { detail?: unknown } | null)?.detail;
-      if (typeof d === "string") detail = d;
-      else if (Array.isArray(d)) {
-        // validation errors: [{"msg": "...", ...}]
-        detail = d.map((item) => (typeof item?.msg === "string" ? item.msg : JSON.stringify(item))).join("; ");
-      }
-    } catch {
-      // not JSON: the raw text is all there is
-    }
-    throw new Error(
-      detail ?? `${method} ${url} failed (${res.status})${text ? `: ${text}` : ""}`,
-    );
-  }
+  if (!res.ok) throw await failure(res, `${method} ${url}`);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
@@ -206,10 +219,71 @@ export const importFolder = (path: string) =>
 
 export const openBook = (path: string) => postJson<Book>("/api/books", { path });
 
+/** Adds the PDF and answers it; null when it was in the library already (200, not 201). */
+export const addPaper = async (path: string): Promise<Book | null> => {
+  let res: Response;
+  try {
+    res = await fetch("/api/books", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+  } catch {
+    throw new Error(SERVER_DOWN);
+  }
+  if (!res.ok) throw await failure(res, "POST /api/books");
+  return res.status === 201 ? ((await res.json()) as Book) : null;
+};
+
 export const setProgress = (id: string, page: number) =>
   send<void>("PUT", `/api/books/${id}/progress`, { page });
 
 export const removeBook = (id: string) => send<void>("DELETE", `/api/books/${id}`);
+
+/** ---- The catalog over the library: projects, tags, and what a paper says of itself ---- */
+
+export const fetchProjects = () => getJson<Project[]>("/api/projects");
+
+export const createProject = (name: string, color: string) =>
+  postJson<Project>("/api/projects", { name, color });
+
+/** Give a project another name or colour; only what the change names. */
+export const updateProject = (id: string, change: { name?: string; color?: string }) =>
+  send<Project>("PATCH", `/api/projects/${id}`, change);
+
+export const deleteProject = (id: string) => send<void>("DELETE", `/api/projects/${id}`);
+
+/** Make these the projects a paper is in: several at once, or none (the Inbox). */
+export const setBookProjects = (id: string, projectIds: string[]) =>
+  send<Book>("PUT", `/api/books/${id}/projects`, { project_ids: projectIds });
+
+export const setBookTags = (id: string, tags: string[]) =>
+  send<Book>("PUT", `/api/books/${id}/tags`, { tags });
+
+/** Change what the library says of a paper; only what the change names. */
+export const updateBook = (
+  id: string,
+  change: { title?: string; author?: string; year?: number | null; pinned?: boolean },
+) => send<Book>("PATCH", `/api/books/${id}`, change);
+
+/** Point a paper at its file where it now is; the notes and where the reader got to stay. */
+export const relinkBook = (id: string, path: string) => postJson<Book>(`/api/books/${id}/relink`, { path });
+
+/** The papers whose saved notes hold every word of the query. */
+export const searchNotes = (q: string) =>
+  getJson<{ ids: string[] }>(`/api/books/search?q=${encodeURIComponent(q)}`);
+
+/** Ask the desktop to show the paper's file in its file manager. */
+export const revealBook = (id: string) => postJson<{ ok: boolean }>(`/api/books/${id}/reveal`, {});
+
+/** Open the paper's exported notes file in whatever the desktop opens markdown with. */
+export const openBookNotes = (id: string) => postJson<{ ok: boolean }>(`/api/books/${id}/notes.md/open`, {});
+
+export type ClipboardResult = { added: Book[]; errors: { line: number; reason: string }[] };
+
+/** Register what the clipboard holds, one entry to a line: paths, folders, arXiv links. */
+export const importClipboard = (text: string, downloadDir?: string) =>
+  postJson<ClipboardResult>("/api/books/clipboard", { text, download_dir: downloadDir });
 
 export const fetchHighlights = (id: string) =>
   getJson<Highlight[]>(`/api/books/${id}/highlights`);
@@ -263,7 +337,34 @@ export const mapDocument = (id: string) => postJson<Memory>(`/api/books/${id}/me
 /** The link to an exported notes file (a download once it exists). */
 export const notesDownloadUrl = (id: string) => `/api/books/${id}/notes.md`;
 
-export type PageMode = "single" | "double";
+/** Fetch a file the server sends as a download and keep it under the name the server
+ * gives it (`fallback` when it gives none). */
+async function keepDownload(url: string, fallback: string, what: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch {
+    throw new Error(SERVER_DOWN); // nothing came back at all: the app server is down
+  }
+  if (!res.ok) throw await failure(res, what);
+  const disposition = res.headers.get("content-disposition") ?? "";
+  const named = /filename\*=utf-8''([^;]+)/.exec(disposition) ?? /filename="([^"]+)"/.exec(disposition);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await res.blob());
+  link.download = named ? decodeURIComponent(named[1]) : fallback;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+/** The book's PDF with every note marked on its page, kept as a download. */
+export const downloadAnnotatedPdf = (id: string) =>
+  keepDownload(`/api/books/${id}/annotated.pdf`, "notes.pdf", "Exporting the PDF");
+
+/** A project's papers as a BibTeX or Markdown bibliography, kept as a download. */
+export const downloadBibliography = (projectId: string, format: "bib" | "md") =>
+  keepDownload(`/api/projects/${projectId}/bibliography?format=${format}`, "bibliography.bib", "Exporting the bibliography");
+
+export type PageMode = "single" | "double" | "continuous";
 
 /** Preferences that are not about one book. `s2_key_set` says whether a Semantic
  * Scholar key is stored; the key itself never leaves the keychain. */
@@ -272,9 +373,30 @@ export type Preferences = {
   companion: boolean;
   companion_gap: 30 | 60 | 120 | 300; // seconds between two offers on one document
   page_mode: PageMode; // how a document opens
+  note_color: string; // "#rrggbb" over a kept passage, on the page and behind its words
+  worked_color: string; // the same over a note the agent has added to
   explain_style: string; // how the reader wants the agent to explain, in their words
   s2_key_set: boolean;
 };
+
+/** What the app assumes about the reader's preferences until the server's are read,
+ * and if they cannot be read; the reader waits for them, since the viewer opens in
+ * its page mode. The two colours are the design's own: the marker and the pen's line. */
+export const DEFAULT_PREFERENCES: Preferences = {
+  cover_style: "page1",
+  companion: true,
+  companion_gap: 120,
+  page_mode: "single",
+  note_color: "#facc15",
+  worked_color: "#0078c7",
+  explain_style: "",
+  s2_key_set: false,
+};
+
+/** Whether the agent has added to a note: an answer or a connection kept on it. The
+ * page shades such a note in the reader's second colour, to tell it from a plain one. */
+export const workedNote = (note: { number: number }, answers: Answer[], connections: Connection[]) =>
+  answers.some((a) => a.note === note.number) || connections.some((c) => c.note === note.number);
 
 export const fetchPreferences = () => getJson<Preferences>("/api/preferences");
 

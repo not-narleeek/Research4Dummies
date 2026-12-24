@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  downloadAnnotatedPdf,
   exportNotes,
   FIGURE_QUOTE,
   highlightCropUrl,
@@ -177,6 +178,18 @@ export default function NotesPanel({
     }
   };
 
+  const exportPdf = async () => {
+    setBusy(true);
+    try {
+      await downloadAnnotatedPdf(bookId);
+      setActionError(null);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remove = async (highlight: Highlight) => {
     try {
       await onDelete(highlight);
@@ -223,6 +236,14 @@ export default function NotesPanel({
             title="Write every note into the notes file beside the PDF"
           >
             Export .md
+          </button>
+          <button
+            className="btn"
+            onClick={() => void exportPdf()}
+            disabled={busy}
+            title="Download this PDF with every note marked on its page"
+          >
+            Export PDF
           </button>
         </div>
       )}
@@ -408,7 +429,11 @@ export default function NotesPanel({
             const quote =
               highlight.math || highlight.quote === FIGURE_QUOTE ? "" : highlight.quote;
             return (
-              <li key={highlight.id} className="note">
+              <li
+                key={highlight.id}
+                // one the agent added to carries its second colour here, as on the page
+                className={`note${kept.answers > 0 || kept.connections > 0 ? " is-worked" : ""}`}
+              >
                 <div
                   className="note-open"
                   role="button"

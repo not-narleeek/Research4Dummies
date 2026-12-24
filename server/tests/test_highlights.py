@@ -2,9 +2,10 @@
 they export to. Synthetic PDFs."""
 
 import pymupdf
+import pytest
 from fastapi.testclient import TestClient
 
-from app import library, transcribe
+from app import connections, library, transcribe
 from app.main import app
 from app.routers import providers
 
@@ -376,3 +377,67 @@ def test_an_element_kept_again_is_its_note_already_kept(folder, make_pdf, import
     assert capture(book, quads=[[72.0, 130.0, 120.0, 11.0]]).json()["number"] == 2
     assert capture(book, quote="another").json()["number"] == 3
     assert capture(book, thought="a third thought").json()["thought"] == "now I see"  # an existing thought stands
+
+
+def test_the_pdf_is_exported_with_its_notes_marked_on_its_pages(folder, make_pdf, import_folder):
+    path = folder / "book.pdf"
+    make_pdf(path, title="Book", pages=3)
+    with pymupdf.open(path) as doc:  # the third page turned a quarter: its boxes are of the page as displayed
+        doc[2].set_rotation(90)
+        doc.save(path, incremental=True, encryption=pymupdf.PDF_ENCRYPT_KEEP)
+    book = import_folder(folder)["added"][0]
+    url = f"/api/books/{book['id']}/annotated.pdf"
+    original = path.read_bytes()
+
+    assert client.get(url).status_code == 422  # no notes yet
+    capture(book, page=2, quote="Zygote", thought="what is it?")
+    worked = capture(book, quads=[[40.0, 60.0, 80.0, 11.0]], quote="MORPHOGENESIS").json()
+    capture(book, page=3, quads=[[72.0, 100.0, 60.0, 12.0]], quote="turned")
+    note = library.get_highlight(book, worked["id"])
+    library.add_answer(book, [note], "what does this mean?", "It is the making of shapes.", 1)
+    connections.add_connection(
+        book, note, "echoes",
+        {"title": "A Later Paper", "year": 1999, "url": "https://doi.org/10.1/later", "why": "quotes it"},
+        1,
+    )
+    assert client.put("/api/preferences", json={"note_color": "#10B981", "worked_color": "#F97316"}).status_code == 204
+
+    exported = client.get(url)
+
+    assert exported.status_code == 200
+    assert exported.headers["content-type"] == "application/pdf"
+    assert exported.headers["content-disposition"] == 'attachment; filename="book.notes.pdf"'
+    assert path.read_bytes() == original  # the reader's own file is not written
+    with pymupdf.open(stream=exported.content, filetype="pdf") as doc:
+        pages = [doc[at] for at in range(doc.page_count)]
+        marks = [
+            (annot.vertices, annot.info["content"], annot.colors["stroke"], annot.opacity)
+            for page in pages
+            for annot in page.annots()
+        ]
+        assert [(mark[1], mark[3]) for mark in marks] == [
+            (
+                ("MORPHOGENESIS\n\nwhat does this mean?\n\nIt is the making of shapes.\n\n"
+                 "Echo: A Later Paper (1999) — quotes it https://doi.org/10.1/later"),
+                pytest.approx(0.32),
+            ),
+            ("Zygote\n\nwhat is it?", pytest.approx(0.32)),
+            ("turned", pytest.approx(0.32)),
+        ]
+        # each mark lies where its note's boxes are: on the turned page, of the page as displayed
+        assert [[tuple(round(c, 1) for c in point) for point in mark[0]] for mark in marks] == [
+            [(40.0, 60.0), (120.0, 60.0), (40.0, 71.0), (120.0, 71.0)],
+            [(72.0, 100.5), (192.0, 100.5), (72.0, 111.5), (192.0, 111.5)],
+            [(100.0, 268.0), (112.0, 268.0), (100.0, 328.0), (112.0, 328.0)],
+        ]
+        # the note's colour: the agent's where it added to the note, the reader's own where not
+        assert [[round(c, 3) for c in mark[2]] for mark in marks] == [
+            [round(c / 255, 3) for c in (249, 115, 22)],  # #f97316, the agent's colour as set
+            [round(c / 255, 3) for c in (16, 185, 129)],  # #10b981, the note's
+            [round(c / 255, 3) for c in (16, 185, 129)],
+        ]
+        assert pages[2].rotation == 90  # the copy keeps the way the file turns its pages
+
+    assert client.get("/api/books/nope/annotated.pdf").status_code == 404
+    path.unlink()
+    assert client.get(url).status_code == 410

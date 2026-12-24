@@ -17,6 +17,7 @@ import {
   type ArtifactType,
 } from "./panels/Artifacts";
 import {
+  DEFAULT_PREFERENCES,
   fetchAnswers,
   fetchCurrentBook,
   fetchConnections,
@@ -59,18 +60,14 @@ const wait = (ms: number) => {
 /** What is laid over the page beside the notes: the agent's conversation, or the settings. */
 type Sheet = "agent" | "settings" | null;
 
+/** A "#rrggbb" colour as the channels a design token takes (`250 204 21`); a factor
+ * under 1 gives its darker shade, the flash of a note just kept in it. */
+const channels = (hex: string | undefined, factor = 1) =>
+  hex && [1, 3, 5].map((at) => Math.round(parseInt(hex.slice(at, at + 2), 16) * factor)).join(" ");
+const DARKER = 0.86;
+
 // ms the reader rests on a page before the companion may offer its help
 const COMPANION_DWELL = 4000;
-// what the app assumes about the reader's preferences until the server's are read, and
-// if they cannot be read; the reader waits for them, since the viewer opens in its page mode
-const DEFAULT_PREFERENCES: Preferences = {
-  cover_style: "page1",
-  companion: true,
-  companion_gap: 120,
-  page_mode: "single",
-  explain_style: "",
-  s2_key_set: false,
-};
 
 /** A note put to the agent: its reference set in the input, or a whole message sent at
  * once; `artifact` when the app asked for one of the note's artifacts, which is kept
@@ -87,6 +84,7 @@ export default function App() {
   const [providers, setProviders] = useState<ProvidersResponse | null>(null);
   const [view, setView] = useState<View | null>(null); // null until the app knows what to open
   const [hasLastBook, setHasLastBook] = useState(false);
+  // the reader's "Open…": the library bar does its own adding
   const [picking, setPicking] = useState(false);
   // The open book's saved highlights, and the passage waiting to be saved or cancelled.
   const [highlights, setHighlights] = useState<Highlight[]>([]);
@@ -112,6 +110,8 @@ export default function App() {
   // the runs asked for from the notes: each in flight ("loading"), or why it failed
   const [artifactState, setArtifactState] = useState<ArtifactState>({});
   const loadingHighlightsFor = useRef<string | null>(null);
+  // the book last opened this run: what "Back to reading" opens when no session was recorded
+  const lastOpened = useRef<Book | null>(null);
 
   const reader = view?.kind === "reader" ? view.book : null;
 
@@ -142,6 +142,24 @@ export default function App() {
     fetchPreferences().then(setPrefs, () => setPrefs(DEFAULT_PREFERENCES));
   }, []);
 
+  // The reader's two marker colours reach the page as design tokens: the stroke over a
+  // kept passage (and behind its words wherever the app shows them again), and the one
+  // over a note the agent added to. The design's own values stand until the reader
+  // changes them.
+  useEffect(() => {
+    const style = document.documentElement.style;
+    for (const [variable, colour, own] of [
+      ["--marker-rgb", channels(prefs?.note_color), channels(DEFAULT_PREFERENCES.note_color)],
+      ["--marker-deep-rgb", channels(prefs?.note_color, DARKER), channels(DEFAULT_PREFERENCES.note_color, DARKER)],
+      ["--worked-rgb", channels(prefs?.worked_color), channels(DEFAULT_PREFERENCES.worked_color)],
+      ["--worked-deep-rgb", channels(prefs?.worked_color, DARKER), channels(DEFAULT_PREFERENCES.worked_color, DARKER)],
+    ] as const) {
+      // the design's own values stand until the reader changes them
+      if (colour === own || colour === undefined) style.removeProperty(variable);
+      else style.setProperty(variable, colour);
+    }
+  }, [prefs?.note_color, prefs?.worked_color]);
+
   // Resume the book that was read last; a new or never-used library opens the library.
   useEffect(() => {
     fetchCurrentBook()
@@ -154,6 +172,7 @@ export default function App() {
   }, []);
 
   const openInto = (book: Book) => {
+    lastOpened.current = book;
     setHasLastBook(true);
     setView({ kind: "reader", book });
     setDraft(null);
@@ -178,10 +197,12 @@ export default function App() {
     );
   };
 
-  // "Back to reading" asks the app again, so it resumes at the latest page.
+  // "Back to reading" asks the app again, so it resumes at the latest page; with no
+  // session recorded anywhere, it returns to the book this run opened last.
   const backToReading = async () => {
     const { book } = await fetchCurrentBook();
     if (book) openInto(book);
+    else if (lastOpened.current) openInto(lastOpened.current);
   };
 
   // An equation's LaTeX is the text layer's reading until the agent has checked it
@@ -405,6 +426,7 @@ export default function App() {
   // N (or Cmd/Ctrl+K) opens and closes the notes, unless the reader is typing
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (view?.kind !== "reader") return; // the library's search owns / and Cmd/Ctrl+K
       const el = e.target as HTMLElement | null;
       if (el?.closest("input, textarea, select, [contenteditable]")) return;
       if (e.key === "n" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -417,7 +439,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [view?.kind]);
   const deleteNote = async (highlight: Highlight) => {
     if (!reader) return;
     await removeHighlight(reader.id, highlight.id);
@@ -465,7 +487,6 @@ export default function App() {
         <LibraryView
           onOpen={openInto}
           onBackToReading={hasLastBook ? backToReading : undefined}
-          onPickFile={() => setPicking(true)}
         />
       )}
       {reader && prefs && (
