@@ -20,3 +20,6 @@ dist/
 Thumbs.db
 .idea/
 *.swp
+
+# The Turing anthology (Copeland, ed., OUP 2006): copyrighted, never committed.
+server/app/assets/demo.pdf
